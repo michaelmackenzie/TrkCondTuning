@@ -23,6 +23,20 @@ TEMPLATES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates"
 APR_HELIX_TAG = "TrigAprHelixMerger"
 APR_COMBOHIT_TAG = "TrigFlagPH"
 STRAWDIGIMC_TAG = "makeSD"
+# retrigger mode (Condition.redigitize False): the input's StrawDigiMCs, and the process name
+RETRIGGER_STRAWDIGIMC_TAG = "compressDigiMCs"
+DEFAULT_RECO_BASE = "Production/JobConfig/recoMC/OnSpill.fcl"
+DEFAULT_NTUPLE_BASE = "EventNtuple/fcl/from_mcs-mixed.fcl"
+
+
+def core_template(cond: Condition) -> str:
+    """Trigger-job template of a condition: re-digitization (default) or retrigger."""
+    return "redigi_core.fcl" if cond.redigitize else "retrigger_core.fcl"
+
+
+def trigger_process(cond: Condition) -> str:
+    """process_name of the trigger step (the ntuple reads its TriggerResults)."""
+    return "Redigitize" if cond.redigitize else "Retrigger"
 
 
 def template(name: str) -> str:
@@ -75,7 +89,7 @@ def condition_fcl(cond: Condition, wd: str, redigi: bool) -> str:
     if cond.fcl:
         lines.append(f"# ---- condition fragment ({cond.fcl})")
         lines.append(open(repo_path(cond.fcl)).read().rstrip())
-    if redigi:
+    if redigi and cond.redigitize:
         lines.append(f"physics.producers.makeSD.UseStatus : {'true' if cond.use_status else 'false'}")
     return "\n".join(lines) + "\n"
 
@@ -114,14 +128,15 @@ def _only_ana_end_path() -> str:
     return "outputs : {}\nphysics.OutputPath : []"
 
 
-def _ana_block(study: Study) -> str:
+def _ana_block(study: Study, cond: Condition) -> str:
+    sdmc = STRAWDIGIMC_TAG if cond.redigitize else RETRIGGER_STRAWDIGIMC_TAG
     return f"""
 # end-path analyzer: per-event trigger bits (trig_<path>) and signal-particle truth
 physics.analyzers.aprAna : {{
   module_type    : AprHelixTruthAna
   helixSeedTag   : "{APR_HELIX_TAG}"
   comboHitTag    : "{APR_COMBOHIT_TAG}"
-  strawDigiMCTag : "{STRAWDIGIMC_TAG}"
+  strawDigiMCTag : "{sdmc}"
   triggerPaths   : {_quote_list(study.trigger_paths)}
   # only MC-triggerable events (makeSD doesn't run on the others): the tree entries are the
   # efficiency denominator
@@ -153,7 +168,7 @@ def trig_fcl(study: Study, config: Config, sample: Sample, wd: str, mode: str = 
         raise ValueError(mode)
     t = [f"# TrkCondTuning job: {mode}  study={study.name}  config={config.name}  sample={sample.name}\n"
          "# generated; do not edit (see trkcondtuning/fclgen.py)\n",
-         section("template redigi_core.fcl"), template("redigi_core.fcl"),
+         section(f"template {core_template(config.condition)}"), template(core_template(config.condition)),
          condition_fcl(config.condition, wd, redigi=True),
          settings_fcl(config, "trigger"),
          section("job overrides"),
@@ -161,7 +176,7 @@ def trig_fcl(study: Study, config: Config, sample: Sample, wd: str, mode: str = 
          _selection(sample)]
     if mode == "trig":
         t.append(_only_ana_end_path())
-        t.append(_ana_block(study))
+        t.append(_ana_block(study, config.condition))
     else:
         t.append(_no_art_output())
     if mode == "stage":
@@ -179,9 +194,10 @@ def trig_fcl(study: Study, config: Config, sample: Sample, wd: str, mode: str = 
 
 
 def redigi_fcl(study: Study, config: Config, sample: Sample, wd: str, out: str = "dig.art") -> str:
-    """Re-digitization step of an offline job: trigger-scope settings, keeps the triggerable events."""
+    """Re-digitization (or retrigger) step of an offline job: trigger-scope settings, keeps the
+    triggerable events."""
     t = [f"# TrkCondTuning job: offline/redigi  study={study.name}  config={config.name}  sample={sample.name}\n",
-         section("template redigi_core.fcl"), template("redigi_core.fcl"),
+         section(f"template {core_template(config.condition)}"), template(core_template(config.condition)),
          condition_fcl(config.condition, wd, redigi=True),
          settings_fcl(config, "trigger"),
          section("job overrides"),
@@ -194,7 +210,7 @@ def redigi_fcl(study: Study, config: Config, sample: Sample, wd: str, out: str =
 def reco_fcl(study: Study, config: Config, wd: str, out: str = "mcs.art") -> str:
     """Offline reconstruction step (reco-scope settings)."""
     t = [f"# TrkCondTuning job: offline/reco  study={study.name}  config={config.name}\n",
-         section("template reco_core.fcl"), template("reco_core.fcl"),
+         section("template reco_core.fcl"), reco_template(config),
          condition_fcl(config.condition, wd, redigi=False),
          settings_fcl(config, "reco"),
          section("job overrides"),
@@ -205,9 +221,40 @@ def reco_fcl(study: Study, config: Config, wd: str, out: str = "mcs.art") -> str
 def ntuple_fcl(study: Study, config: Config, wd: str) -> str:
     """EventNtuple step (condition applies: ntuple reads the geometry / conditions too)."""
     t = [f"# TrkCondTuning job: offline/ntuple  study={study.name}  config={config.name}\n",
-         section("template ntuple.fcl"), template("ntuple.fcl"),
+         section("template ntuple.fcl"), ntuple_template(config),
          condition_fcl(config.condition, wd, redigi=False)]
     return "\n".join(t) + "\n"
+
+
+def _replace_include(text: str, old: str, new: str) -> str:
+    line = f'#include "{old}"'
+    if text.count(line) != 1:
+        raise RuntimeError(f"template: expected one '{line}'")
+    return text.replace(line, f'#include "{new}"')
+
+
+def reco_template(config: Config) -> str:
+    """reco_core.fcl with the config's reco base; in retrigger mode without the makeSD StrawDigiMC
+    re-labelling (the input's compressDigiMCs are the Production default)."""
+    text = template("reco_core.fcl")
+    if config.reco_base() != DEFAULT_RECO_BASE:
+        text = _replace_include(text, DEFAULT_RECO_BASE, config.reco_base())
+    if not config.condition.redigitize:
+        head, sep, _ = text.partition("# Re-digitized files have their StrawDigiMCs")
+        if not sep:
+            raise RuntimeError("reco_core.fcl: StrawDigiMC block not found")
+        text = head.rstrip() + "\n# retrigger mode: the input's StrawDigiMCs (compressDigiMCs), Production defaults\n"
+    return text
+
+
+def ntuple_template(config: Config) -> str:
+    """ntuple.fcl with the config's ntuple base and the trigger process of the condition's mode."""
+    text = template("ntuple.fcl")
+    if config.ntuple_base() != DEFAULT_NTUPLE_BASE:
+        text = _replace_include(text, DEFAULT_NTUPLE_BASE, config.ntuple_base())
+    if not config.condition.redigitize:
+        text = text.replace('TriggerProcessName : "Redigitize"', f'TriggerProcessName : "{trigger_process(config.condition)}"')
+    return text
 
 
 def includes(fcl_text: str) -> List[str]:

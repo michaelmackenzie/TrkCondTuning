@@ -100,6 +100,23 @@ is valid when the new condition only *lowers* the straw hit efficiency (dead cha
 gain or HV, higher thresholds) with respect to the input's conditions. A condition that raises
 it needs new digi samples: set `Condition(redigi_ok=False)` and `tct` refuses.
 
+## Code / configuration studies (no condition change)
+
+To test new reconstruction or trigger code or configurations at the conditions the inputs were made
+with (e.g. `studies/run1a_joint_reco_2026_12.py`):
+- `Condition(..., redigitize=False)`: **retrigger mode**. The input digis are used as they are
+  (`templates/retrigger_core.fcl`, after Production `digitize/OnSpillRetrigger.fcl`) instead of
+  re-digitizing from the kept StrawGasSteps, which loses hits even at unchanged conditions (~4.5% at
+  3.5 mV noise). Only valid when the condition is the inputs' own.
+- `Setting(..., scope="reco", reco_base=..., ntuple_base=...)`: a reco configuration that is its own
+  job fcl (it includes `recoMC/OnSpill.fcl` and adds to it) and its EventNtuple configuration replace
+  the bases of the Offline reco / ntuple steps.
+- `Setting(..., offline_branches=((11, "minus"), (-11, "plus")))`: the Offline metrics read another
+  ntuple track branch (e.g. selected representatives); each offline job records it in
+  `tct_offline.json`.
+- The muse work area needs ArtAnalysis (or an AnalysisMDC2025 backing): EventNtuple's
+  `from_mcs-mixed.fcl` uses its TrkDiag modules (TrackQuality, TrackPID).
+
 ## Metrics
 
 Per configuration and sample: trigger efficiency per path / OR of MC-triggerable signal

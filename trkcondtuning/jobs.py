@@ -7,6 +7,7 @@ signal / cosmic sample) or g<NN> (background group), t00 (timing).
 from __future__ import annotations
 
 import glob
+import json
 import os
 from typing import Dict, List, Optional, Sequence, Union
 
@@ -16,6 +17,7 @@ from .runner import Job, JobResult, Runner
 from .study import Config, Sample, Study
 
 KINDS = ("trig", "offline", "stage", "timing")
+OFFLINE_META = "tct_offline.json"
 MU2E = "mu2e --nthreads 1 --nschedules 1"
 
 
@@ -29,7 +31,7 @@ def _cfg(study: Study, config: Union[Config, str]) -> Config:
 
 
 def _check_redigi(config: Config) -> None:
-    if not config.condition.redigi_ok:
+    if config.condition.redigitize and not config.condition.redigi_ok:
         raise ValueError(
             f"condition {config.condition.name} has redigi_ok=False: re-digitizing the kept StrawGasSteps "
             "is only valid for conditions that lower the straw hit efficiency; it needs new digi samples")
@@ -96,7 +98,9 @@ def offline_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: s
         raise ValueError("offline jobs are for signal samples")
     files_txt = {"redigi.fcl": fclgen.redigi_fcl(study, config, sample, wd),
                  "reco.fcl": fclgen.reco_fcl(study, config, wd),
-                 "ntuple.fcl": fclgen.ntuple_fcl(study, config, wd)}
+                 "ntuple.fcl": fclgen.ntuple_fcl(study, config, wd),
+                 # read by metrics/offline.py: which ntuple track branch holds this sample's tracks
+                 OFFLINE_META: json.dumps({"branch": config.offline_branch(sample.pdg), "pdg": sample.pdg}) + "\n"}
     out = []
     for name, files, nev in _split(sample, wd):
         steps = ['echo "=== step redigi"', f"{MU2E} -c redigi.fcl -S inputs.txt{_nopt(nev)} || exit 1",

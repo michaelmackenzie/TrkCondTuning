@@ -84,6 +84,50 @@ def test_condition_textfile_rejected():
     raise AssertionError("textFile in a condition fcl must be rejected")
 
 
+def test_retrigger_mode():
+    from trkcondtuning import jobs
+    rt = Config("rt", Condition("rt", "Sim_best", "v2_0", redigitize=False, redigi_ok=False))
+    st = Study("t2", rt, rt.with_settings(name="rt2"), [sig, bkg], paths, ["cpr_TrkDe_75m70p"])
+    t = fclgen.trig_fcl(st, rt, sig, TMP, "trig")
+    assert "template retrigger_core.fcl" in t and "process_name: Retrigger" in t
+    assert "makeSD.UseStatus" not in t and "makeSD : @local" not in t
+    assert 'strawDigiMCTag : "compressDigiMCs"' in t
+    assert "TrigRecoSequences.cfoDataGen : [ TriggerableTrigger, Prefetch ]" in t
+    r = fclgen.reco_fcl(st, rt, TMP)
+    assert '"makeSD"' not in r and '#include "Production/JobConfig/recoMC/OnSpill.fcl"' in r
+    n = fclgen.ntuple_fcl(st, rt, TMP)
+    assert 'TriggerProcessName : "Retrigger"' in n
+    jobs._check_redigi(rt)   # redigi_ok=False must not block retrigger jobs
+
+
+def test_reco_base_and_branches():
+    base = Setting("jointreco", text="physics.producers.X.y : 1", scope="reco",
+                   reco_base="Production/JobConfig/recoMC/OnSpillJointMergedDe.fcl",
+                   ntuple_base="EventNtuple/fcl/from_mcs-merged-de.fcl",
+                   offline_branches=((11, "minus"), (-11, "plus")))
+    c = nom.with_settings(base, name="nomjoint")
+    st = Study("t3", nom, c, [sig, bkg], paths, ["cpr_TrkDe_75m70p"])
+    r = fclgen.reco_fcl(st, c, TMP)
+    assert '#include "Production/JobConfig/recoMC/OnSpillJointMergedDe.fcl"' in r
+    assert "recoMC/OnSpill.fcl" not in r and '"makeSD"' in r   # redigi mode keeps the relabelling
+    assert not fclgen.check_self_contained(r)
+    n = fclgen.ntuple_fcl(st, c, TMP)
+    assert '#include "EventNtuple/fcl/from_mcs-merged-de.fcl"' in n and "from_mcs-mixed" not in n
+    assert c.offline_branch(11) == "minus" and c.offline_branch(-11) == "plus" and nom.offline_branch(11) == "trk"
+    try:
+        Setting("b", text="", scope="trigger", reco_base="x.fcl")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("trigger-scope reco_base must be rejected")
+    try:
+        nom.with_settings(base, Setting("other", text="", scope="reco", reco_base="y.fcl"), name="x")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("two reco_base settings must be rejected")
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):

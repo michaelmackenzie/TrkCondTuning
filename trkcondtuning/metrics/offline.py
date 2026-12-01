@@ -2,7 +2,10 @@
 Offline reconstruction metrics from the EventNtuples (nts.root, `offline` jobs).
 
 Track per event (the 'CE track'): the highest-nactive fit with trk.pdg == sample.pdg, p_z > 0 at
-TT_Front, whose main MC particle is the primary (trkmcsim[0].prirel same). Levels:
+TT_Front, whose main MC particle is the primary (trkmcsim[0].prirel same). The track branch is
+"trk" unless the offline job's tct_offline.json names another one (Setting.offline_branches, e.g.
+a branch of selected representative tracks); the branch's own leaves are read (<b>.pdg, <b>segs,
+<b>segpars_lh, <b>mcsim, <b>segsmc). Levels:
   found    such a track exists
   reco     found, p(TT_Front) > sample.pmin and nactive >= sel.nactive_trig
   loose    found, p > sample.pmin and nactive >= sel.nactive_loose
@@ -25,8 +28,18 @@ from .trigger import all_paths, split_expr
 SAME = 0       # MCRelationship::same
 TT_FRONT = 0   # SurfaceIdDetail::TT_Front
 LEVELS = ("found", "reco", "loose", "quality")
-BRANCHES = ["trk.pdg", "trk.nhits", "trk.nactive",
-            "trk.fitcon", "trksegs", "trksegpars_lh", "trkmcsim", "trksegsmc"]
+LEAVES = [".pdg", ".nhits", ".nactive", ".fitcon", "segs", "segpars_lh", "mcsim", "segsmc"]
+META = "tct_offline.json"   # jobs.OFFLINE_META
+
+
+def job_branch(job_dir: str) -> str:
+    """The track branch an offline job's metrics read (tct_offline.json; default "trk")."""
+    import json
+    p = os.path.join(job_dir, META)
+    if os.path.exists(p):
+        with open(p) as f:
+            return json.load(f).get("branch", "trk")
+    return "trk"
 _cache: Dict[tuple, dict] = {}
 
 
@@ -35,13 +48,13 @@ def _mag(v):
     return np.sqrt(c.fX ** 2 + c.fY ** 2 + c.fZ ** 2)
 
 
-def load_file(path: str, pdg: int) -> dict:
+def load_file(path: str, pdg: int, branch: str = "trk") -> dict:
     """One entry per ntuple event: arrays run, subrun, event, has (CE track found), p, dp (NaN
     without an MC crossing), nactive, nhits, fitcon, t0err, momerr, and trig (dict path -> bool
     array of the trig_<path> branches)."""
     import awkward as ak
     import uproot
-    key = (path, pdg, os.path.getmtime(path))
+    key = (path, pdg, branch, os.path.getmtime(path))
     if key in _cache:
         return _cache[key]
     with uproot.open(path) as f:
@@ -50,7 +63,14 @@ def load_file(path: str, pdg: int) -> dict:
         ids = [k for k in ("evtinfo/run", "evtinfo/subrun", "evtinfo/event") if k in t.keys()]
         if len(ids) != 3:
             ids = ["evtinfo.run", "evtinfo.subrun", "evtinfo.event"]
-        a = t.arrays(ids + BRANCHES + trigs, library="ak")
+        names = [branch + leaf for leaf in LEAVES]
+        known = set(t.keys()) | {k.rsplit("/", 1)[-1] for k in t.keys()}   # split leaves: "trk/trk.pdg"
+        missing = [n for n in names if n not in known]
+        if missing:
+            raise KeyError(f"{path}: track branch {branch!r} lacks {missing}")
+        a = t.arrays(ids + names + trigs, library="ak")
+    rename = {branch + leaf: "trk" + leaf for leaf in LEAVES}
+    a = {rename.get(k, k): a[k] for k in a.fields}
     segs, mc = a["trksegs"], a["trksegsmc"]
     front = (segs.sid == TT_FRONT) & (segs.mom.fCoordinates.fZ > 0)
     has_front = ak.any(front, axis=-1)
@@ -107,7 +127,7 @@ def levels(d: dict, sample, sel) -> Dict[str, np.ndarray]:
 
 def _load(wd, config, sample):
     dirs, nfail = artlog.ok_jobs(wd, "offline", config, sample, need="nts.root")
-    parts = [load_file(os.path.join(d, "nts.root"), sample.pdg) for d in dirs]
+    parts = [load_file(os.path.join(d, "nts.root"), sample.pdg, job_branch(d)) for d in dirs]
     if not parts:
         return None, 0, nfail
 

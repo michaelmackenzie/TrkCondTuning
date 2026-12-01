@@ -1,0 +1,114 @@
+#
+# TrkCondTuning template: "retrigger" mode (Condition.redigitize = False).
+# Re-run the trigger menu on the digis of an existing OnSpill digi file, as
+# Production/JobConfig/digitize/OnSpillRetrigger.fcl does: the input StrawDigis / CaloDigis are used
+# as they are; only the trigger products of the original processing are dropped.
+# Use it only at the conditions the inputs were digitized with (code / configuration studies);
+# for a new detector condition use redigi_core.fcl.
+#
+# Differences from OnSpillRetrigger.fcl (kept the same as redigi_core.fcl, so the two modes differ
+# only in where the tracker digis come from):
+#  - the PrefetchDAQData module reads the digis first, so data reading isn't charged to the
+#    trigger modules in TimeTracker;
+#  - the tracker conditions of the Digitize job (Production/JobConfig/digitize/epilog.fcl: tracker
+#    status / alignment / electronics from the DB, DB time offsets overridden), so the trigger
+#    sees the conditions it saw when the input was made;
+#  - process name Retrigger.
+#
+#  Conditions are NOT set here: tct (fclgen.py) appends the condition, the settings and the
+#  job-specific overrides after this template, so the generated job fcl is self-contained.
+#
+#include "Offline/fcl/minimalMessageService.fcl"
+#include "Offline/fcl/standardServices.fcl"
+#include "Production/JobConfig/common/prolog.fcl"
+#include "Production/JobConfig/digitize/prolog.fcl"
+
+#include "mu2e-trig-config/core/trigProducers.fcl"
+#include "mu2e-trig-config/core/trigFilters.fcl"
+#include "mu2e-trig-config/core/trigRecoSequences.fcl"
+
+BEGIN_PROLOG
+TriggerableTrigger: {
+  module_type : TriggerResultsFilter
+  ProcessName : Digitize
+  TriggerNames : [ "TriggerableLHPath", "TriggerableTwoTrackPath", "TriggerableCaloPath" ]
+}
+# no CFO decoding (it would replace the simulated event window marker of the input); read the
+# digis first (Prefetch, as in mu2e-trig-config/test/timingTest.fcl)
+TrigRecoSequences.cfoDataGen : [ TriggerableTrigger, Prefetch ]
+END_PROLOG
+
+#include "mu2e-trig-config/core/trigSequences.fcl"
+#include "mu2e-trig-config/gen/trig_physMenuPSConfig_OnSpill.fcl"
+#include "mu2e-trig-config/gen/trig_physMenu_OnSpill.fcl"
+
+process_name: Retrigger
+
+source : {
+  module_type : RootInput
+  inputCommands: [ "keep *",
+    # old trigger output
+    "drop mu2e::HelixSeed*_*_*_*",
+    "drop mu2e::KalSeed*_*_*_*",
+    "drop mu2e::TriggerInfo_*_*_*",
+    "drop mu2e::CaloClusters_*_*_*",
+    "drop mu2e::TimeClusters_*_*_*",
+    "drop mu2e::CosmicTrackSeeds_*_*_*",
+    "drop mu2e::IntensityInfo*_*_*_*",
+    "drop mu2e::RecoCount_*_*_*",
+    "drop mu2e::PrescaleFilterFraction_*_*_Digitize" ]
+}
+
+services : @local::Services.Reco
+
+physics : {
+  producers : {
+    @table::TrigProducers.producers
+    Prefetch : {
+      module_type            : PrefetchDAQData
+      fetchCaloDigis         : true
+      fetchStrawDigis        : true
+      fetchCaloFragments     : false
+      fetchTrkFragments      : false
+      fetchAllFragments      : false
+      fetchEWM               : true
+      fetchPBT               : true
+      caloDigiCollectionTag  : "CaloDigiMaker"
+      strawDigiCollectionTag : "makeSD"
+      caloFragmentTag        : ""
+      trkFragmentTag         : ""
+      ewmTag                 : "EWMProducer"
+      pbtTag                 : "EWMProducer"
+      debugLevel             : 0
+    }
+  }
+  filters : {
+    @table::TrigFilters.filters
+    @table::Trig_physMenuPSConfig
+    TriggerableTrigger : @local::TriggerableTrigger
+  }
+  @table::TrigSequences
+  TriggerablePath : [ TriggerableTrigger ]
+  OutputPath : [ Output ]
+}
+# don't remake digis from artdaq fragments
+physics.producers.TrigMakeSD : { module_type : NullProducer }
+# physics.trigger_paths is set by the job (the studied paths only, never the whole menu)
+
+outputs : @local::Digitize.Outputs
+outputs.Output.SelectEvents : [ TriggerablePath ]
+outputs.Output.fileName : "dig.owner.Retrigger.version.sequencer.art"
+end_paths : [ OutputPath ]
+
+#include "Production/JobConfig/common/epilog.fcl"
+#include "mu2e-trig-config/core/trigDigiInputsEpilog.fcl"
+
+# tracker conditions of the Digitize job, as in Production/JobConfig/digitize/epilog.fcl
+services.GeometryService.bFieldFile : "Offline/Mu2eG4/geom/bfgeom_reco_v01.txt"
+services.ProditionsService.alignedTracker.useDb : true
+services.ProditionsService.alignedTracker.verbose : 0
+services.ProditionsService.trackerStatus.Settings.useDb : true
+services.ProditionsService.trackerStatus.Settings.verbose : 0
+services.ProditionsService.strawElectronics.useDb : true
+services.ProditionsService.strawElectronics.verbose : 0
+services.ProditionsService.strawElectronics.overrideDbTimeOffsets : true

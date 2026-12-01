@@ -204,6 +204,13 @@ def report(study, wd, configs) -> str      # results/report.md + summary.json
 - Paired significance for efficiency gains uses per-event bits (McNemar).
 
 ## Work log
+- 2026-12-01: code / configuration studies: retrigger mode (`Condition.redigitize=False`,
+  `templates/retrigger_core.fcl`), `Setting.reco_base` / `ntuple_base` / `offline_branches`; generated
+  fcls of the two earlier studies byte-identical; tests extended. First use: `studies/run1a_joint_reco_2026_12.py`
+  (O. Beesley's joint helix seeding; notes in main/trigger/reco_updates_omar). Gaps seen there: no
+  Offline fake-track metric (gap 4, matters for selections that choose among several fits); timing
+  jobs run at different times differ by up to x1.7 under load (gap 8: run all timing jobs of a
+  report in one batch, repeated); trigger-only configurations repeat identical Offline reco.
 - 2026-11-06 (evening): second study `studies/reduced_tracker_2026_v02.py` (Sim_best v2_0 + gain/noise,
   v02 straw-response calibration `calib_v02`; reference `reduced_v02_prev` = the v01 proposal with
   the v02 calibration). New `tct conditions` (trkcondtuning/conditions.py): tracker DB tables per

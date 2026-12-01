@@ -46,6 +46,13 @@ class Condition:
     use_status  : re-digitize with makeSD.UseStatus true (no digis on straws without signal)
     redigi_ok   : the condition only LOWERS the straw hit efficiency w.r.t. the input sample's
                   conditions, so re-digitizing from the kept StrawGasSteps is valid (see README)
+    redigitize  : True (default): re-digitize the tracker from the kept StrawGasSteps with this
+                  condition. False: "retrigger" mode, the input StrawDigis are used as they are
+                  and only the trigger / reco are re-run (Production digitize/OnSpillRetrigger).
+                  Use it only when the condition IS the one the inputs were digitized with (a
+                  study of code / configuration changes): re-digitizing at unchanged conditions
+                  loses hits (only the steps that made a digi were kept, and the threshold noise
+                  is re-thrown; ~4.5% of hits at 3.5 mV noise, reduced_tracker_v02 closure test).
     """
     name: str
     db_purpose: str
@@ -54,6 +61,7 @@ class Condition:
     fcl: Optional[str] = None
     use_status: bool = True
     redigi_ok: bool = True
+    redigitize: bool = True
     description: str = ""
 
 
@@ -70,6 +78,17 @@ class Setting:
     group    : mutually exclusive group (at most one setting of a group in a configuration)
     order    : include order among the settings of a configuration (low first); later
                fragments override earlier ones
+    reco_base   : (reco / both scope) a Production fcl that replaces the base of the Offline reco
+                  job (default Production/JobConfig/recoMC/OnSpill.fcl). Needed for a reco
+                  configuration that is its own job fcl (it includes OnSpill.fcl and adds to
+                  it), since FHiCL does not allow including a file with a prolog after the body.
+    ntuple_base : (reco / both scope) an EventNtuple fcl that replaces the base of the ntuple step
+                  (default EventNtuple/fcl/from_mcs-mixed.fcl), e.g. one with more track branches
+    offline_branches : (reco / both scope) ((pdg, branch), ...): the EventNtuple track branch the
+                  Offline metrics read for signal samples of that pdg (default "trk"), e.g.
+                  ((11, "minus"), (-11, "plus")) for per-charge representative branches
+    At most one setting of a configuration may give each of reco_base / ntuple_base /
+    offline_branches.
     """
     name: str
     fcl: Optional[str] = None
@@ -79,8 +98,13 @@ class Setting:
     group: Optional[str] = None
     order: int = 0
     description: str = ""
+    reco_base: Optional[str] = None
+    ntuple_base: Optional[str] = None
+    offline_branches: Tuple[Tuple[int, str], ...] = ()
 
     def __post_init__(self):
+        if (self.reco_base or self.ntuple_base or self.offline_branches) and self.scope == "trigger":
+            raise ValueError(f"setting {self.name}: reco_base / ntuple_base / offline_branches need scope reco or both")
         if (self.fcl is None) == (self.text is None):
             raise ValueError(f"setting {self.name}: give exactly one of fcl / text")
         if self.scope not in SCOPES:
@@ -92,7 +116,9 @@ class Setting:
         """The fcl text of this setting, with a header comment."""
         body = self.text if self.text is not None else open(repo_path(self.fcl)).read()
         src = self.fcl if self.fcl else "inline"
-        return f"# ---- setting {self.name} ({self.scope}; {src})\n{body.rstrip()}\n"
+        extra = "".join(f"# {k}: {v}\n" for k, v in (("reco_base", self.reco_base), ("ntuple_base", self.ntuple_base),
+                                                       ("offline_branches", self.offline_branches)) if v)
+        return f"# ---- setting {self.name} ({self.scope}; {src})\n{extra}{body.rstrip()}\n"
 
     def applies_to(self, kind: str) -> bool:
         """kind: 'trigger' or 'reco'."""
@@ -120,6 +146,28 @@ class Config:
             missing = [r for r in s.requires if r not in names]
             if missing:
                 raise ValueError(f"config {self.name}: {s.name} requires {missing}")
+        for attr in ("reco_base", "ntuple_base", "offline_branches"):
+            given = [s.name for s in self.settings if getattr(s, attr)]
+            if len(given) > 1:
+                raise ValueError(f"config {self.name}: {attr} given by several settings {given}")
+
+    def _special(self, attr: str):
+        for s in self.settings:
+            if s.applies_to("reco") and getattr(s, attr):
+                return getattr(s, attr)
+        return None
+
+    def reco_base(self) -> str:
+        """The Production fcl the Offline reco job is based on."""
+        return self._special("reco_base") or "Production/JobConfig/recoMC/OnSpill.fcl"
+
+    def ntuple_base(self) -> str:
+        """The EventNtuple fcl the ntuple step is based on."""
+        return self._special("ntuple_base") or "EventNtuple/fcl/from_mcs-mixed.fcl"
+
+    def offline_branch(self, pdg: int) -> str:
+        """The EventNtuple track branch of the Offline metrics for signal particle pdg."""
+        return dict(self._special("offline_branches") or ()).get(pdg, "trk")
 
     def ordered(self, kind: str) -> List[Setting]:
         """Settings applying to kind ('trigger' / 'reco'), in include order (stable)."""
@@ -131,7 +179,10 @@ class Config:
 
     def key(self, kind: str) -> str:
         """Hash of what a job of this kind depends on (condition + applicable settings)."""
-        payload = json.dumps({"condition": dataclasses.asdict(self.condition),
+        cond = dataclasses.asdict(self.condition)
+        if cond.get("redigitize", True):   # default: keep the keys of studies made before the field
+            cond.pop("redigitize", None)
+        payload = json.dumps({"condition": cond,
                               "settings": [s.render() for s in self.ordered(kind)]}, sort_keys=True)
         return hashlib.sha1(payload.encode()).hexdigest()[:12]
 
