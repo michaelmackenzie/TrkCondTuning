@@ -1,0 +1,16 @@
+# dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.art
+# generated 2026-12-01; names verified to exist by:
+#   samweb list-files "dh.dataset=dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.art"  (sorted, first 12 names)
+# Run 1A conditions: Sim_best v2_0, Offline v13_47_01 (gas gain 5.53e4, noise 3.5 mV), run1a trigger
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000000.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000001.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000002.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000003.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000004.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000005.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000006.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000011.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000012.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000014.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000015.art
+dig.mu2e.CePLeadingLogMix1BB.MDC2025be_best_v2_0.001430_00000016.art
