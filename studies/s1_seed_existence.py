@@ -5,6 +5,7 @@ and conditions as helixml_75m70p_2026_12 (whose nominal / ml_L2K / joint_hf resu
 Code: TCT_MUSEWORK = /exp/mu2e/data/users/$USER/trigger_ml/s1_build (backed by omar_ml_build).
   s1_mtc      refit10 L2K chain on merged clusters (also the time-cluster filter sees them)
   s1_mtc_e35  + finder edgeThreshold 0.35, minHits 5
+  s1_mtc_e20  + finder edgeThreshold 0.20, minHits 5
 """
 from __future__ import annotations
 
@@ -37,6 +38,8 @@ REFERENCES = [
                                   description="ML refit10 on merged TZ + calo-peak clusters"), name="s1_mtc"),
     nominal.with_settings(include("s1_mtc_e35", "HelixML/fcl/trigMLPaths_s1_e35.fcl", group="apr_paths",
                                   description="s1_mtc + edge 0.35, minHits 5"), name="s1_mtc_e35"),
+    nominal.with_settings(include("s1_mtc_e20", "HelixML/fcl/trigMLPaths_s1_e20.fcl", group="apr_paths",
+                                  description="s1_mtc + edge 0.20, minHits 5"), name="s1_mtc_e20"),
 ]
 
 STUDY = Study(
