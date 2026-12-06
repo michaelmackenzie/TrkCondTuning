@@ -59,6 +59,8 @@ ml_L5K_s = include("ml_L5K_d0200", "HelixML/fcl/trigMLPaths_D0200L5K.fcl", group
                    description="ML, no-d0 path L2K, D0200 path loosened to L5K")
 ml_L5Knohr_s = include("ml_L5K_d0200_nohr", "HelixML/fcl/trigMLPaths_D0200L5Knohr.fcl", group="apr_paths",
                        description="ML, D0200 path L5K without the hit-ratio cut")
+ml_e35_s = include("ml_L2K_edge35", "HelixML/fcl/trigMLPaths_edge35.fcl", group="apr_paths",
+                   description="ML L2K with finder edge threshold 0.35, minHits 5")
 
 ml_L2K = nominal.with_settings(ml_L2K_s, name="ml_L2K")
 REFERENCES = [
@@ -71,6 +73,7 @@ REFERENCES = [
     # equal-rate
     nominal.with_settings(ml_L5K_s, name="ml_L5K_d0200"),
     nominal.with_settings(ml_L5Knohr_s, name="ml_L5K_d0200_nohr"),
+    nominal.with_settings(ml_e35_s, name="ml_L2K_edge35"),
 ]
 
 SAMPLES = [
