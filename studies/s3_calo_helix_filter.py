@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from helixml_75m70p_2026_12 import SAMPLES as _S  # noqa: E402  (same samples)
 
 TAGS = ["a_d200_t8", "b_d200_t8", "c_d200_t8", "b_d100_t8", "b_d300_t8", "b_d200_t15", "c_d300_t15", "c_d150_t5"]
-EXTRA_TAGS = ["nocalo_a", "nocalo_b", "nocalo_c", "c_d400_t30", "c_d1e4_t15", "c_d200_t15"]
+EXTRA_TAGS = ["nocalo_a", "nocalo_b", "nocalo_c", "c_d400_t30", "c_d1e4_t15", "c_d200_t15", "nocalo_c_ks"]
 
 def s3(tag):
     return nominal.with_settings(include(f"s3_{tag}", f"HelixML/fcl/s3_{tag}.fcl", group="apr_paths",
