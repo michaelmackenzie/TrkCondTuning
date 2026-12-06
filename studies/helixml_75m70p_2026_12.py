@@ -50,11 +50,27 @@ joint_s = include("joint", "HelixML/fcl/trigJointPaths.fcl", group="apr_paths",
 retry_s = include("joint_retry", "HelixML/fcl/trigJointRetryPaths.fcl", group="apr_paths",
                   description="joint seeds + drift-ambiguity retry fit")
 
+# follow-up (2026-12-05): separate the seeds from the calo-matched StrawHelixFilter, and an equal-rate ML point
+ml_nohr_s = include("ml_L2K_nohr", "HelixML/fcl/trigMLPaths_D0200noHR.fcl", group="apr_paths",
+                    description="ML L2K, D0200 helix filter without the hit-ratio cut")
+joint_plain_s = include("joint_plain", "HelixML/fcl/trigJointPlainPaths.fcl", group="apr_paths",
+                        description="joint seeds with the plain HelixFilter")
+ml_L5K_s = include("ml_L5K_d0200", "HelixML/fcl/trigMLPaths_D0200L5K.fcl", group="apr_paths",
+                   description="ML, no-d0 path L2K, D0200 path loosened to L5K")
+ml_L5Knohr_s = include("ml_L5K_d0200_nohr", "HelixML/fcl/trigMLPaths_D0200L5Knohr.fcl", group="apr_paths",
+                       description="ML, D0200 path L5K without the hit-ratio cut")
+
 ml_L2K = nominal.with_settings(ml_L2K_s, name="ml_L2K")
 REFERENCES = [
     nominal.with_settings(ml_run1a_s, name="ml_run1a"),
     nominal.with_settings(joint_s, name="joint"),
     nominal.with_settings(retry_s, name="joint_retry"),
+    # seeds x filter (StrawHelixFilter on ML / APR seeds rejects every seed: it needs single-straw seed hits)
+    nominal.with_settings(ml_nohr_s, name="ml_L2K_nohr"),
+    nominal.with_settings(joint_plain_s, name="joint_hf"),
+    # equal-rate
+    nominal.with_settings(ml_L5K_s, name="ml_L5K_d0200"),
+    nominal.with_settings(ml_L5Knohr_s, name="ml_L5K_d0200_nohr"),
 ]
 
 SAMPLES = [
