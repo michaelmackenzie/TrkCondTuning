@@ -12,7 +12,7 @@ import os
 from typing import Dict, List, Optional, Sequence, Union
 
 from . import fclgen, inputs
-from .env import check_provenance, mu2e_env
+from .env import check_provenances, mu2e_env
 from .runner import Job, JobResult, Runner
 from .study import Config, Sample, Study
 
@@ -85,7 +85,7 @@ def trig_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: str)
     for name, files, nev in _split(sample, wd):
         cmd = _script(wd, [f"{MU2E} -c job.fcl -S inputs.txt{_nopt(nev)}"])
         out.append(Job("trig", config.name, sample.name, name, jobdir(wd, "trig", config.name, sample.name, name),
-                       cmd, {"job.fcl": fcl}, files))
+                       cmd, {"job.fcl": fcl}, files, musework=config.musework_path()))
     return out
 
 
@@ -108,7 +108,7 @@ def offline_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: s
                  'echo "=== step ntuple"', f"{MU2E} -c ntuple.fcl -s mcs.art -T nts.root || exit 1"]
         cmd = _script(wd, steps, keep_art, ["dig.art", "mcs.art"])
         out.append(Job("offline", config.name, sample.name, name, jobdir(wd, "offline", config.name, sample.name, name),
-                       cmd, dict(files_txt), files, nsteps=3))
+                       cmd, dict(files_txt), files, nsteps=3, musework=config.musework_path()))
     return out
 
 
@@ -125,7 +125,7 @@ def stage_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: str
         cmd = _script(wd, ["fhicl-dump job.fcl > job.dump.fcl",
                            f"{MU2E} -c job.fcl -S inputs.txt{_nopt(nev)}"])
         out.append(Job("stage", config.name, sample.name, name, jobdir(wd, "stage", config.name, sample.name, name),
-                       cmd, {"job.fcl": fcl}, files))
+                       cmd, {"job.fcl": fcl}, files, musework=config.musework_path()))
     return out
 
 
@@ -139,7 +139,7 @@ def timing_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: st
     fcl = fclgen.trig_fcl(study, config, sample, wd, "timing")
     cmd = _script(wd, [f"{MU2E} -c job.fcl -S inputs.txt -n {study.timing_events}"])
     return [Job("timing", config.name, sample.name, "t00", jobdir(wd, "timing", config.name, sample.name, "t00"),
-                cmd, {"job.fcl": fcl}, files)]
+                cmd, {"job.fcl": fcl}, files, musework=config.musework_path())]
 
 
 def applicable_kinds(sample: Sample) -> List[str]:
@@ -180,13 +180,30 @@ def run(study: Study, configs: Sequence[Union[Config, str]], kinds: Sequence[str
     unknown = [k for k in kinds if k not in KINDS]
     if unknown:
         raise ValueError(f"unknown job kinds {unknown}; known: {KINDS}")
-    if runner.env is None:
-        runner.env = mu2e_env(workdir=wd)
-    check_provenance(wd, runner.env, allow_mixed=allow_mixed, command="run " + ",".join(kinds), record=False)
+    configs = [_cfg(study, c) for c in configs]
+    cache: Dict[Optional[str], Dict[str, str]] = {}
+
+    def env_of(musework: Optional[str]) -> Dict[str, str]:
+        """Environment of a work area (None: the runner's env, else the default work area)."""
+        if musework is None and runner.env is not None:
+            return runner.env
+        if musework not in cache:
+            cache[musework] = mu2e_env(musework, workdir=wd)
+        return cache[musework]
+
+    def check(command: str) -> None:
+        # one provenance record per distinct work area, each compared with the last record of the same area
+        check_provenances(wd, [env_of(c.musework_path()) for c in configs], allow_mixed=allow_mixed,
+                          command=command, record=False)
+
+    check("run " + ",".join(kinds))
     jobs = build_jobs(study, configs, kinds, wd, samples, keep_art)
+    for j in jobs:
+        if j.musework is not None or runner.env is None:
+            j.env = env_of(j.musework)
     results = runner.submit(jobs)
     if not runner.dry_run:   # the shared work area can change under long runs
-        check_provenance(wd, runner.env, allow_mixed=allow_mixed, command="run (end)", record=False)
+        check("run (end)")
     failed = [r for r in results if not r.ok and not runner.dry_run]
     if failed:
         raise RuntimeError(f"{len(failed)} of {len(jobs)} jobs failed:\n  " +

@@ -32,11 +32,13 @@ def all_paths(exprs: Sequence[str]) -> List[str]:
 
 def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: Sequence[str] = ()):
     """Concatenated arrays of the ok jobs' ana.root: dict with run, subrun, event, the extra
-    branches and trig_<p> (bool arrays) for each available path; plus info {n_jobs, n_failed,
-    missing_paths, dirs, warnings}."""
+    branches (zeros where a job lacks one; listed in info["missing_branches"]) and trig_<p> (bool
+    arrays) for each available path; plus info {n_jobs, n_failed, missing_paths, missing_branches,
+    dirs, warnings}."""
     import uproot
     dirs, nfail = artlog.ok_jobs(wd, kind, config, sample, need="ana.root")
-    info = {"n_jobs": len(dirs), "n_failed": nfail, "missing_paths": [], "dirs": dirs, "warnings": []}
+    info = {"n_jobs": len(dirs), "n_failed": nfail, "missing_paths": [], "dirs": dirs, "warnings": [],
+            "missing_branches": []}
     names = ["run", "subrun", "event"] + list(extra)
     cols: Dict[str, list] = {}
     plist = all_paths(paths)
@@ -48,6 +50,9 @@ def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: S
                 continue
             t = f[TREE]
             keys = set(t.keys())
+            for n_ in extra:
+                if n_ not in keys and n_ not in info["missing_branches"]:
+                    info["missing_branches"].append(n_)
             have = [p for p in plist if f"trig_{p}" in keys]
             avail &= set(have)
             for p in plist:
@@ -55,6 +60,8 @@ def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: S
                     info["missing_paths"].append(p)
             want = [n for n in names if n in keys] + [f"trig_{p}" for p in have]
             a = t.arrays(want, library="np")
+            if not isinstance(a, dict):   # uproot returns a structured array for simple flat trees
+                a = {k: a[k] for k in a.dtype.names}
             n = len(a["run"])
             for k in names + [f"trig_{p}" for p in plist]:
                 cols.setdefault(k, []).append(a[k] if k in a else np.zeros(n, dtype=float) if k in names else np.zeros(n, bool))
@@ -103,11 +110,42 @@ def _binom(k: int, n: int) -> float:
     return math.sqrt(max(e * (1 - e), 1. / n) / n)
 
 
+def binned(arrays: Dict[str, np.ndarray], paths: Sequence[str], bins, skip: Sequence[str] = (),
+           missing: Sequence[str] = ()) -> Tuple[dict, dict]:
+    """Efficiency per bin of truth variables. bins = ((variable, edges), ...); bin = lo <= x < hi
+    (the last bin includes its upper edge). -> ({variable: {expr: [[lo, hi, n, k, eff, err], ...]}},
+    {variable: number of events outside all bins (incl. NaN)}); expressions with a path in skip and
+    variables in missing are left out."""
+    out, outside = {}, {}
+    for var, edges in bins:
+        if var in missing:
+            continue
+        x = np.asarray(arrays[var], dtype=float)
+        idx = np.digitize(x, edges[:-1]) - 1          # bin i: edges[i] <= x < edges[i+1]; x >= edges[-2] -> last bin
+        idx[~(x >= edges[0]) | ~(x <= edges[-1])] = -1  # outside (NaN too)
+        outside[var] = int((idx < 0).sum())
+        per = {}
+        for e in paths:
+            if any(p in skip for p in split_expr(e)):
+                continue
+            m = eval_expr(arrays, e)
+            rows = []
+            for i in range(len(edges) - 1):
+                sel = idx == i
+                n, k = int(sel.sum()), int((m & sel).sum())
+                rows.append([edges[i], edges[i + 1], n, k, k / n if n else float("nan"), _binom(k, n)])
+            per[e] = rows
+        out[var] = per
+    return out, outside
+
+
 def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
     """Trigger efficiency of MC-triggerable events (all entries of the ana.root trees).
     -> {"events", "pass": {expr: n}, "eff": {expr: [e, err]}, "path_counts", "n_jobs", "n_failed",
-        "missing_paths", "warnings"}"""
-    arrays, info = read_tree(wd, "trig", config, sample, paths)
+        "missing_paths", "warnings"}; for a sample with bins also "bins": {variable: {expr:
+        [[lo, hi, n, k, eff, err], ...]}} and "bins_outside": {variable: events outside all bins}."""
+    bins = getattr(sample, "bins", None) or ()
+    arrays, info = read_tree(wd, "trig", config, sample, paths, extra=[v for v, _ in bins])
     n = len(arrays["run"])
     res = {"events": n, "n_jobs": info["n_jobs"], "n_failed": info["n_failed"],
            "missing_paths": [p for p in info["missing_paths"]], "pass": {}, "eff": {}}
@@ -119,6 +157,11 @@ def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
         res["pass"][e] = k
         res["eff"][e] = [k / n if n else float("nan"), _binom(k, n)]
     res.update(_crosscheck(wd, config, sample, info["dirs"], arrays, paths, n, warns, "signal"))
+    if bins:
+        for v in info["missing_branches"]:
+            warns.append(f"bin variable {v}: no such branch in {TREE} of (some) jobs; binned efficiency skipped")
+        res["bins"], res["bins_outside"] = binned(arrays, paths, bins, info["missing_paths"],
+                                                  info["missing_branches"])
     res["warnings"] = warns
     return res
 

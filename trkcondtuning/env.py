@@ -18,7 +18,7 @@ import shutil
 import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .study import REPO
 
@@ -34,9 +34,9 @@ class ProvenanceError(RuntimeError):
 
 
 def find_musework(musework: Optional[str] = None) -> str:
-    """The muse work area: argument, $TCT_MUSEWORK, else the parent directory of the repo if it
+    """The muse work area: argument (environment variables expanded), $TCT_MUSEWORK, else the parent directory of the repo if it
     is a muse work area (has build/ or .muse)."""
-    w = musework or os.environ.get("TCT_MUSEWORK")
+    w = os.path.expandvars(musework) if musework else os.environ.get("TCT_MUSEWORK")
     if not w:
         parent = os.path.dirname(REPO)
         if os.path.isdir(os.path.join(parent, "build")) or os.path.exists(os.path.join(parent, ".muse")):
@@ -96,6 +96,22 @@ def mu2e_env(musework: Optional[str] = None, workdir: Optional[str] = None) -> D
     return env
 
 
+def config_env(config, workdir: Optional[str] = None) -> Dict[str, str]:
+    """mu2e_env of the work area of a Config (Config.musework; None: the default area). Use this
+    for anything that runs a mu2e tool for a configuration."""
+    return mu2e_env(getattr(config, "musework", None), workdir)
+
+
+def envs_for(configs, workdir: Optional[str] = None) -> Dict[str, Dict[str, str]]:
+    """{realpath of work area: environment} of the work areas used by the configurations."""
+    out: Dict[str, Dict[str, str]] = {}
+    for c in configs:
+        w = find_musework(getattr(c, "musework", None))
+        if w not in out:
+            out[w] = mu2e_env(w, workdir)
+    return out
+
+
 # --------------------------------------------------------------------------- provenance
 def _git(path: str, *args: str, timeout: int = 120) -> str:
     r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, timeout=timeout)
@@ -149,12 +165,16 @@ def backing_chain(work: str) -> List[str]:
     return out
 
 
-def last_record(wd: str) -> Optional[Dict]:
+def last_record(wd: str, musework: Optional[str] = None) -> Optional[Dict]:
+    """Last provenance record of the work directory; with musework: the last one of that work area
+    (records without a work area entry match any)."""
     files = sorted(glob.glob(os.path.join(wd, "provenance", "*.json")))
-    if not files:
-        return None
-    with open(files[-1]) as f:
-        return json.load(f)
+    for fn in reversed(files):
+        with open(fn) as f:
+            rec = json.load(f)
+        if musework is None or rec.get("musework") in (None, musework):
+            return rec
+    return None
 
 
 def compare(old: Dict, new: Dict) -> List[str]:
@@ -199,21 +219,47 @@ def check_provenance(wd: str, env: Dict[str, str], allow_mixed: bool = False,
     allow_mixed, ProvenanceError (nothing recorded). Otherwise the record is written.
     Returns (provenance, differences).
     """
-    prov = provenance(env)
-    old = last_record(wd)
-    diffs = compare(old, prov) if old else []
-    if diffs:
+    return check_provenances(wd, [env], allow_mixed, command, record)[0]
+
+
+def check_provenances(wd: str, envs: Sequence[Dict[str, str]], allow_mixed: bool = False,
+                      command: str = "", record: bool = True) -> List[Tuple[Dict, List[str]]]:
+    """
+    Provenance per work area (one environment per distinct work area), each compared with the last
+    record of the SAME work area in <wd>/provenance/. Several work areas in one study are normal;
+    a change of any of them since its last record gives the warning and, unless allow_mixed,
+    ProvenanceError (nothing recorded). Otherwise one record per work area is written.
+    Returns [(provenance, differences)] in the order of envs.
+    """
+    res, seen = [], set()
+    for env in envs:
+        prov = provenance(env)
+        if prov.get("musework") in seen:
+            continue
+        seen.add(prov.get("musework"))
+        old = last_record(wd, prov.get("musework"))
+        res.append((prov, compare(old, prov) if old else []))
+    changed = [(p, d) for p, d in res if d]
+    if changed:
         bar = "!" * 78
-        msg = (f"{bar}\nWARNING: the software changed since the last command in this work directory:\n  "
-               + "\n  ".join(diffs) +
+        body = "\n".join(("  " + ("[" + str(p.get("musework")) + "] " if len(res) > 1 else "") + x) for p, d in changed for x in d)
+        msg = (f"{bar}\nWARNING: the software changed since the last command in this work directory:\n{body}"
                "\nResults from before and after are NOT comparable (not repeatable). Re-run the affected jobs\n"
                f"or use a work area that is not changing.\n{bar}")
         if not allow_mixed:
             raise ProvenanceError(msg + "\nRefusing to continue (pass --allow-mixed to override).")
         print(msg, flush=True)
     if record:
-        write_provenance(wd, prov, command)
-    return prov, diffs
+        for prov, _ in res:
+            write_provenance(wd, prov, command)
+    return res
+
+
+def format_provenances(provs: Sequence[Dict]) -> str:
+    """format_provenance of each work area; with several, each headed by its path."""
+    if len(provs) == 1:
+        return format_provenance(provs[0])
+    return "\n".join(f"work area {p['musework']}\n" + format_provenance(p) for p in provs)
 
 
 def format_provenance(prov: Dict) -> str:

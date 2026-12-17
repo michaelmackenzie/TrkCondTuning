@@ -4,7 +4,13 @@ Generalizes the reduced-tracker study of 2026-10 (main/trigger/reduced_tracker, 
 so that the re-tuning of the Offline reconstruction and the trigger can be repeated for any new
 detector condition (e.g. an official realistic-conditions setup) with repeatable results.
 
-## Status (last update 2026-11-06, rate trade-off)
+## Status (last update 2026-12-17, code-PR builds / binned efficiency)
+- 2026-12-17: `Config.musework` (one study, two software builds on the same input events), per-work-area
+  provenance, `Sample.bins` (binned signal efficiency) and `tct run/explore --no-node-aware`; see the
+  work log. Without these set, fcls / job dirs / keys / provenance / report are unchanged
+  (`tests/test_backcompat.py`).
+
+## Status (2026-11-06, rate trade-off)
 - v1 complete and run end to end on the 2026-10 reduced-tracker condition
   (`studies/reduced_tracker_2026_10.py`): 4 configurations evaluated, exploration, proposal
   evaluated; reference results in `results/reduced_tracker_2026_10/` (report.md, explore.md,
@@ -145,13 +151,28 @@ Every mu2e command: `mu2e --nthreads 1 --nschedules 1`, env OMP/OPENBLAS/MKL_NUM
 
 ## Key interfaces (other modules rely on these)
 ```python
+# study.py
+Config(name, condition, settings=(), musework=None)   # musework: muse work area of this config's jobs ($VARS expanded at use);
+                                                      # None = study default ($TCT_MUSEWORK). Config.musework_path() = expanded.
+Config.with_settings(*extra, name=None, musework=None) # keeps the parent's musework unless musework= is given
+Study.museworks() -> list[str | None]                  # distinct expanded work areas of study.configs() (None = default)
+Sample(..., bins=None)    # signal only: (("p", (70., 75., ..., 120.)), ("nsh", (0, 10, ..., 1000))); lists are normalized to
+                          # tuples of floats (hashable). Variables = truth branches of aprAna/helices; bin = lo <= x < hi,
+                          # last bin includes its upper edge.
+
 # env.py
-def mu2e_env(musework: str | None = None) -> dict          # captured env (cached per process)
+def mu2e_env(musework: str | None = None, workdir=None) -> dict   # captured env (cached per work area)
+def config_env(config, workdir=None) -> dict                      # mu2e_env of Config.musework
+def envs_for(configs, workdir=None) -> {realpath(work area): env}
 def provenance(env: dict) -> dict                          # git hashes / branches / dirty of musework repos, muse build, host, user, repo hash
+def check_provenances(wd, envs, allow_mixed=False, command="", record=True) -> [(prov, diffs)]
+    # ONE record per distinct work area; each compared with the last record of the SAME work area
+    # (last_record(wd, musework)); raises ProvenanceError if any changed (unless allow_mixed), nothing recorded then.
+    # Two work areas in one study are normal. check_provenance(wd, env, ...) = the single-area form.
 
 # runner.py
-@dataclass class Job: kind, config, sample, name, dir, cmd: list[str] (or script), inputs, key
-class Runner(max_cores=16): submit(jobs) -> runs all not-cached jobs, at most max_cores at once; returns list[JobResult(ok, dir, cached)]
+@dataclass class Job: kind, config, sample, name, dir, cmd: list[str] (or script), inputs, key, musework=None (in key when set), env=None (per-job env; default Runner.env)
+class Runner(max_cores=16, env=None, dry_run=False, progress=None, node_aware=True): submit(jobs) -> runs all not-cached jobs, at most max_cores at once; returns list[JobResult(ok, dir, cached)]
 # hard cap: max_cores <= 20 (refuse more)
 
 # jobs.py
@@ -159,11 +180,12 @@ def trig_jobs(study, config, sample, wd) -> list[Job]
 def offline_jobs(study, config, sample, wd, keep_art=False) -> list[Job]
 def stage_jobs(study, config, sample, wd) -> list[Job]
 def timing_jobs(study, config, sample, wd) -> list[Job]
-def run(study, configs, kinds, wd, runner, samples=None) -> None   # builds + runs, raises on failures
+def run(study, configs, kinds, wd, runner, samples=None) -> None   # builds + runs, raises on failures; each job runs in the env of its config's work area
 def job_dirs(wd, kind, config_name, sample_name) -> list[str]       # existing job dirs, sorted
 
 # metrics (all return plain dicts, JSON-serializable; per config)
-trigger.signal(wd, config, sample, paths) -> {"events": n, "pass": {expr: n}, "events_ids": ...}
+trigger.signal(wd, config, sample, paths) -> {"events": n, "pass": {expr: n}, "events_ids": ...,
+    # if sample.bins: "bins": {var: {expr: [[lo, hi, n, k, eff, err], ...]}}, "bins_outside": {var: events outside all bins}}
 trigger.signal_bits(wd, config, sample, paths) -> {(run,subrun,event): {path: bool}}
 trigger.background(wd, config, sample, paths) -> {"events": n, "pass": {path: n}, "rate_hz": {...}, "rate_ul": {...}}
 trigger.background_bits(...) -> per-event bits (paired comparisons)
@@ -204,6 +226,18 @@ def report(study, wd, configs) -> str      # results/report.md + summary.json
 - Paired significance for efficiency gains uses per-event bits (McNemar).
 
 ## Work log
+- 2026-12-17: code-PR builds. (1) `Config.musework`: jobs of a configuration run in the mu2e env of that work
+  area (`Job.musework` / `Job.env`, set by `jobs.run`; `Runner` keeps the single-env path); the work area is
+  part of `Job.key`, `Config.key`, study.json (only when set), so changing it invalidates cached status.
+  fcls are unchanged (include paths come from the env). `conditions.compare` takes an env or a function
+  Config -> env. Provenance is per work area: one record per distinct area per command, compared with the
+  last record of the same area; two areas in one study do not raise, a change of either between commands
+  does (unless --allow-mixed); report section 7 lists each work area (repos, backing). fhicl-dump of stage
+  jobs runs inside cmd.sh (same env); report.py / timing read job.dump.fcl and run no tool. (2) `Sample.bins`
+  + `trigger.signal(...)["bins"]`; report: per variable and objective expression a table (rows bins, columns
+  configurations; report paths too when <= 3). (3) `--no-node-aware` for run / explore. Tests:
+  `tests/test_musework.py`, `tests/test_backcompat.py` (golden sha1 of all fcls + study.json of
+  run1a_joint_reco_2026_12, made with the code before this change). Not done: paired per-bin differences.
 - 2026-12-01: code / configuration studies: retrigger mode (`Condition.redigitize=False`,
   `templates/retrigger_core.fcl`), `Setting.reco_base` / `ntuple_base` / `offline_branches`; generated
   fcls of the two earlier studies byte-identical; tests extended. First use: `studies/run1a_joint_reco_2026_12.py`

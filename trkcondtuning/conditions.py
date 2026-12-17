@@ -296,16 +296,18 @@ def sample_run(study: Study) -> int:
     raise RuntimeError("cannot find a run number in the sample file lists; pass --run")
 
 
-def compare(configs: Sequence[Tuple[str, Config]], run: int, env: Dict[str, str], wd: str,
+def compare(configs: Sequence[Tuple[str, Config]], run: int, env, wd: str,
             input_use_status: bool = False) -> Dict:
     """configs: (label, Config); the first is the reference for the re-digitization checks
-    (the conditions the input samples were made with)."""
+    (the conditions the input samples were made with). env: one environment, or a function
+    Config -> environment (the work area of each configuration, see env.config_env)."""
+    env_of = env if callable(env) else (lambda c: env)
     cache = os.path.join(wd, "conditions_db")
     out = {"run": run, "configs": {}}
     raw = {}
     for label, cfg in configs:
-        tabs = tracker_tables(cfg, run, env, cache)
-        prod = proditions(cfg, env, cache)
+        tabs = tracker_tables(cfg, run, env_of(cfg), cache)
+        prod = proditions(cfg, env_of(cfg), cache)
         raw[label] = summarize(tabs, prod)
         c = cfg.condition
         raw[label]["condition"] = {"name": c.name, "db": f"{c.db_purpose} {c.db_version}",

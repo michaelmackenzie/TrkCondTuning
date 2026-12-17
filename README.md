@@ -34,7 +34,8 @@ A local work area with your own Offline / mu2e-trig-config branches works too (c
 repository into it, or point `TCT_MUSEWORK` at it). The jobs get the muse environment of
 `$TCT_MUSEWORK`, captured in a subshell. The driver itself runs in the `pyenv rootana`
 python environment (uproot, awkward, matplotlib), which conflicts with `muse setup`, so don't
-set up muse in the same shell.
+set up muse in the same shell. `Config.musework` gives a configuration its own work area (to compare
+two software builds in one study); `tct run/explore --no-node-aware` ignores your other mu2e processes.
 
 Required code: Offline with the status-aware HelixTool hit ratio, the AgnosticHelixFinder
 candidate options and `Analyses/AprHelixTruthAna` (Offline v13_43_00 or later).
