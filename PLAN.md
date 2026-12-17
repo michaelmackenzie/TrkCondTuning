@@ -9,6 +9,12 @@ detector condition (e.g. an official realistic-conditions setup) with repeatable
   provenance, `Sample.bins` (binned signal efficiency) and `tct run/explore --no-node-aware`; see the
   work log. Without these set, fcls / job dirs / keys / provenance / report are unchanged
   (`tests/test_backcompat.py`).
+- 2026-12-17: first use, `studies/mpr_rmhf_2026_12.py` (RobustMultiHelixFinder rewrite, Mu2e/Offline#2242 +
+  mu2e-trig-config#213, vs main CI build): 136 trig + 4 timing jobs in 21 min, apr/cpr bits identical event by
+  event between the builds (pairing check). Results in `results/mpr_rmhf_2026_12/`, notes in
+  main/trigger/mpr_rmhf/notes.org. HelixML-era features still NOT in TCT: truth-matched trigger bits
+  (TriggerMCMatch), equal-rate (matched background) comparison; report clutters trig-only studies with
+  'no offline jobs' notes and empty Offline rows.
 
 ## Status (2026-11-06, rate trade-off)
 - v1 complete and run end to end on the 2026-10 reduced-tracker condition
@@ -226,6 +232,9 @@ def report(study, wd, configs) -> str      # results/report.md + summary.json
 - Paired significance for efficiency gains uses per-event bits (McNemar).
 
 ## Work log
+- 2026-12-17 (later): mpr_rmhf_2026_12 run end to end with two work areas (main_area = backing only to
+  museCIBuild/main/565b1f37_a92235be_09f14b58; pr_area = same backing + local Offline/trig-config PRs).
+  Gotcha: `tct fcl` prints the tpr_/mpr_ path warning on stdout, i.e. into a redirected fcl (strip it).
 - 2026-12-17: code-PR builds. (1) `Config.musework`: jobs of a configuration run in the mu2e env of that work
   area (`Job.musework` / `Job.env`, set by `jobs.run`; `Runner` keeps the single-env path); the work area is
   part of `Job.key`, `Config.key`, study.json (only when set), so changing it invalidates cached status.
