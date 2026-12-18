@@ -73,6 +73,7 @@ REFERENCES = [
 P_BINS = tuple(float(x) for x in range(70, 125, 5))
 NSH_BINS = (0, 10, 13, 16, 20, 25, 30, 40, 60, 1000)
 FLAT_BINS = (("p", P_BINS), ("nsh", NSH_BINS))
+FLAT_BINS2D = (("p", P_BINS, "nsh", NSH_BINS),)
 SAMPLES = [
     Sample("CeM", "samples/CeM_MDC2025be_v2_0_1BB.txt", role="signal", nfiles=5, nevents=2000,
            pdg=11, pmin=75., description="CeMLeadingLogMix1BB MDC2025be_best_v2_0"),
@@ -80,9 +81,9 @@ SAMPLES = [
            pdg=-11, pmin=70., description="CePLeadingLogMix1BB MDC2025be_best_v2_0"),
     # files 35-39 of the HelixML v2_0 lists (held out of the HelixML training, so ML comparisons stay clean)
     Sample("FlatEm", "samples/FlateMinus_MDC2025be_v2_0_1BB_test.txt", role="signal", nfiles=5, nevents=2000,
-           pdg=11, pmin=70., bins=FLAT_BINS, description="FlateMinusMix1BB MDC2025be_best_v2_0, files 35-39"),
+           pdg=11, pmin=70., bins=FLAT_BINS, bins2d=FLAT_BINS2D, description="FlateMinusMix1BB MDC2025be_best_v2_0, files 35-39"),
     Sample("FlatEp", "samples/FlatePlus_MDC2025be_v2_0_1BB_test.txt", role="signal", nfiles=5, nevents=2000,
-           pdg=-11, pmin=70., bins=FLAT_BINS, description="FlatePlusMix1BB MDC2025be_best_v2_0, files 35-39"),
+           pdg=-11, pmin=70., bins=FLAT_BINS, bins2d=FLAT_BINS2D, description="FlatePlusMix1BB MDC2025be_best_v2_0, files 35-39"),
     Sample("NoPrimary", "samples/NoPrimary_MDC2025be_v2_0_1BB.txt", role="background", nfiles=100,
            ngroups=10, duty_factor=0.323, description="NoPrimaryMix1BB MDC2025be_best_v2_0; the first 100 files"),
     Sample("Cosmic", "samples/Cosmic_MDC2025be_v2_0_1BB.txt", role="cosmic", nfiles=4, pmin=75.,

@@ -139,13 +139,49 @@ def binned(arrays: Dict[str, np.ndarray], paths: Sequence[str], bins, skip: Sequ
     return out, outside
 
 
+def _bin_index(x: np.ndarray, edges) -> np.ndarray:
+    idx = np.digitize(x, edges[:-1]) - 1
+    idx[~(x >= edges[0]) | ~(x <= edges[-1])] = -1
+    return idx
+
+
+def binned2d(arrays: Dict[str, np.ndarray], paths: Sequence[str], bins2d, skip: Sequence[str] = (),
+             missing: Sequence[str] = ()) -> dict:
+    """2D efficiency maps. bins2d = ((xvar, xedges, yvar, yedges), ...); same bin convention as
+    binned. -> {"xvar:yvar": {"xvar", "yvar", "xedges", "yedges", "n": [[n per (x, y) bin]] (x major),
+    "outside": events outside the map, "k": {expr: [[passing events]]}}}."""
+    out = {}
+    for xv, xe, yv, ye in bins2d:
+        if xv in missing or yv in missing:
+            continue
+        ix = _bin_index(np.asarray(arrays[xv], dtype=float), xe)
+        iy = _bin_index(np.asarray(arrays[yv], dtype=float), ye)
+        ok = (ix >= 0) & (iy >= 0)
+        shape = (len(xe) - 1, len(ye) - 1)
+
+        def h(sel):
+            m = np.zeros(shape, dtype=np.int64)
+            np.add.at(m, (ix[sel], iy[sel]), 1)
+            return m.tolist()
+        ent = {"xvar": xv, "yvar": yv, "xedges": list(xe), "yedges": list(ye), "n": h(ok),
+               "outside": int((~ok).sum()), "k": {}}
+        for e in paths:
+            if any(p in skip for p in split_expr(e)):
+                continue
+            ent["k"][e] = h(ok & eval_expr(arrays, e))
+        out[f"{xv}:{yv}"] = ent
+    return out
+
+
 def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
     """Trigger efficiency of MC-triggerable events (all entries of the ana.root trees).
     -> {"events", "pass": {expr: n}, "eff": {expr: [e, err]}, "path_counts", "n_jobs", "n_failed",
         "missing_paths", "warnings"}; for a sample with bins also "bins": {variable: {expr:
         [[lo, hi, n, k, eff, err], ...]}} and "bins_outside": {variable: events outside all bins}."""
     bins = getattr(sample, "bins", None) or ()
-    arrays, info = read_tree(wd, "trig", config, sample, paths, extra=[v for v, _ in bins])
+    bins2d = getattr(sample, "bins2d", None) or ()
+    extra = [v for v, _ in bins] + [v for xv, _, yv, _ in bins2d for v in (xv, yv)]
+    arrays, info = read_tree(wd, "trig", config, sample, paths, extra=list(dict.fromkeys(extra)))
     n = len(arrays["run"])
     res = {"events": n, "n_jobs": info["n_jobs"], "n_failed": info["n_failed"],
            "missing_paths": [p for p in info["missing_paths"]], "pass": {}, "eff": {}}
@@ -162,6 +198,11 @@ def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
             warns.append(f"bin variable {v}: no such branch in {TREE} of (some) jobs; binned efficiency skipped")
         res["bins"], res["bins_outside"] = binned(arrays, paths, bins, info["missing_paths"],
                                                   info["missing_branches"])
+    if bins2d:
+        if not bins:
+            for v in info["missing_branches"]:
+                warns.append(f"bin variable {v}: no such branch in {TREE} of (some) jobs; 2D efficiency skipped")
+        res["bins2d"] = binned2d(arrays, paths, bins2d, info["missing_paths"], info["missing_branches"])
     res["warnings"] = warns
     return res
 

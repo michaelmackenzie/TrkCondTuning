@@ -235,6 +235,10 @@ class Sample:
                  variable = a truth branch of the trigger jobs' tree aprAna/helices (p [MeV/c] at
                  the tracker entrance, nsh = straw hits of the signal particle, pdg, ...);
                  bin = lo <= x < hi (the last bin includes its upper edge)
+    bins2d     : signal only: ((xvariable, xedges, yvariable, yedges), ...) for 2D binned trigger
+                 efficiency maps (same variables and bin convention as bins), e.g.
+                 (("p", P_EDGES, "nsh", NSH_EDGES),); the report also draws efficiency vs x for
+                 y >= each interior y edge (cumulative in y)
     """
     name: str
     files: str
@@ -248,6 +252,7 @@ class Sample:
     microbunch_ns: float = 1695.
     description: str = ""
     bins: Optional[Tuple[Tuple[str, Tuple[float, ...]], ...]] = None
+    bins2d: Optional[Tuple[Tuple[str, Tuple[float, ...], str, Tuple[float, ...]], ...]] = None
 
     def __post_init__(self):
         if self.role not in ROLES:
@@ -262,6 +267,23 @@ class Sample:
             if len({v for v, _ in b}) != len(b):
                 raise ValueError(f"sample {self.name}: duplicate bin variables")
             object.__setattr__(self, "bins", b)   # hashable normal form (tuples of floats)
+        if self.bins2d is not None:
+            if self.role != "signal":
+                raise ValueError(f"sample {self.name}: bins2d are for signal samples")
+            b2 = []
+            for ent in self.bins2d:
+                if len(ent) != 4:
+                    raise ValueError(f"sample {self.name}: bins2d entries are (xvar, xedges, yvar, yedges)")
+                xv, xe, yv, ye = str(ent[0]), tuple(float(e) for e in ent[1]), str(ent[2]), tuple(float(e) for e in ent[3])
+                for v, edges in ((xv, xe), (yv, ye)):
+                    if len(edges) < 2 or any(b_ <= a for a, b_ in zip(edges, edges[1:])):
+                        raise ValueError(f"sample {self.name}: bins2d of {v} need >= 2 increasing edges")
+                if xv == yv:
+                    raise ValueError(f"sample {self.name}: bins2d needs two different variables")
+                b2.append((xv, xe, yv, ye))
+            if len({(e[0], e[2]) for e in b2}) != len(b2):
+                raise ValueError(f"sample {self.name}: duplicate bins2d variable pairs")
+            object.__setattr__(self, "bins2d", tuple(b2))
 
 
 # --------------------------------------------------------------------------- selections
@@ -422,6 +444,8 @@ class Study:
             d = dataclasses.asdict(s)
             if s.bins is None:
                 d.pop("bins")
+            if s.bins2d is None:
+                d.pop("bins2d")
             return d
         return {"name": self.name, "description": self.description,
                 "configs": [cfg(c) for c in self.configs()],

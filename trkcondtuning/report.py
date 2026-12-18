@@ -18,6 +18,7 @@ import os
 import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from . import plots
 from .metrics import artlog, cosmic, offline, resolution, stage, timing, trigger
 from .study import Study
 
@@ -256,13 +257,36 @@ def _sec_takeaway(study, metrics, names, nominal):
     return "\n".join(out)
 
 
+def _binned_exprs(study) -> List[str]:
+    """Expressions of the binned tables / plots: objective paths, plus the report paths when <= 3."""
+    rp = study.get_report_paths()
+    return _unique(list(study.objective_paths) + (list(rp) if len(rp) <= 3 else []))
+
+
+def _sec_eff_plots(study, wd, metrics, names, nominal) -> str:
+    """Binned efficiency plots (plots.efficiency) in <results>/plots, linked from the report."""
+    try:
+        figs = plots.efficiency(study, metrics, names, nominal, _binned_exprs(study),
+                                os.path.join(results_dir(wd), "plots"))
+    except Exception as ex:   # plots are an extra: never lose the report over them
+        return f"### Binned efficiency plots\n\nWARNING: plotting failed: {type(ex).__name__}: {ex}\n"
+    if not any(figs.values()):
+        return ""
+    out = ["### Binned efficiency plots\n",
+           "Binomial errors; difference panels / maps are relative to the nominal configuration "
+           f"`{nominal}` (errors in quadrature, conservative for paired events). PDF versions next to the PNGs.\n"]
+    for sname, fl in figs.items():
+        for cap, f in fl:
+            out.append(f"![{cap}](plots/{f})\n")
+    return "\n".join(out)
+
+
 def _binned_tables(study, s, metrics, names, nominal) -> str:
     """Trigger efficiency per bin (Sample.bins): per variable and objective expression (plus the
     report paths when there are at most 3) one table, rows = bins, columns = configurations."""
     if not getattr(s, "bins", None):
         return ""
-    rp = study.get_report_paths()
-    exprs = _unique(list(study.objective_paths) + (list(rp) if len(rp) <= 3 else []))
+    exprs = _binned_exprs(study)
     out = []
     for var, _ in s.bins:
         per = {c: _get(metrics[c], "signal", s.name, "bins", var, default={}) or {} for c in names}
@@ -623,6 +647,8 @@ def report(study: Study, wd: str, configs=None, refresh: bool = False) -> str:
         parts.append("Notes (missing inputs / errors):\n\n" + "\n".join(notes) + "\n")
     for sec in (_sec_takeaway, _sec_background, _sec_stage, _sec_resolution, _sec_cosmic, _sec_timing):
         parts.append(sec(study, metrics, names, nominal))
+        if sec is _sec_takeaway:
+            parts.append(_sec_eff_plots(study, wd, metrics, names, nominal))
     parts.append(_sec_provenance(study, wd, names))
     md = "\n".join(parts)
     rd = results_dir(wd)
