@@ -72,9 +72,13 @@ def _eff(k, n):
     return 100 * e, 100 * err
 
 
-def _offsets(m: int, width: float) -> np.ndarray:
-    """Small horizontal offsets so the markers of m configurations don't overlap."""
-    return (np.arange(m) - (m - 1) / 2) * width / max(m, 1) * 0.5
+MARKERS = ("o", "s", "^", "v", "D", "P", "X", "<", ">")
+
+
+def _style(j: int) -> dict:
+    """Points at the true bin centres (no offsets: they would shift the curves), horizontal bar =
+    bin width; distinct open markers so overlapping configurations stay visible."""
+    return dict(marker=MARKERS[j % len(MARKERS)], ms=5, mfc="none", lw=1, capsize=0, elinewidth=1)
 
 
 def _curves(plt, title, xlabel, edges, series: Dict[str, Tuple[np.ndarray, np.ndarray]], nominal, fname, outdir):
@@ -82,15 +86,13 @@ def _curves(plt, title, xlabel, edges, series: Dict[str, Tuple[np.ndarray, np.nd
     fig, (ax, ad) = plt.subplots(2, 1, figsize=(7, 6), sharex=True, gridspec_kw={"height_ratios": [3, 1.3]})
     x, xerr = _xaxis(ad, edges)
     names = list(series)
-    off = _offsets(len(names), 2 * float(np.min(xerr)))
     e0 = _eff(*series[nominal]) if nominal in series else None
     for j, c in enumerate(names):
         e, err = _eff(*series[c])
-        h = ax.errorbar(x + off[j], e, yerr=err, xerr=xerr if len(names) == 1 else None,
-                        marker="o", ms=4, lw=1, capsize=2, label=c)
+        h = ax.errorbar(x, e, yerr=err, xerr=xerr, label=c, **_style(j))
         if e0 is not None and c != nominal:
-            ad.errorbar(x + off[j], e - e0[0], yerr=np.hypot(err, e0[1]), marker="o", ms=4, lw=1, capsize=2,
-                        color=h[0].get_color(), label=c)
+            ad.errorbar(x, e - e0[0], yerr=np.hypot(err, e0[1]), xerr=xerr, color=h[0].get_color(),
+                        label=c, **_style(j))
     ax.set_ylabel("trigger efficiency [%]")
     ax.set_ylim(0, 105)
     ax.grid(alpha=.3)
@@ -179,12 +181,11 @@ def _cumulative(plt, title, ent, expr, names, nominal, fname, outdir):
     fig, axes = plt.subplots(1, len(th), figsize=(4.2 * len(th), 4), squeeze=False, sharey=True)
     for a, j in zip(axes[0], th):
         x, xerr = _xaxis(a, xe)
-        off = _offsets(len(cfgs), 2 * float(np.min(xerr)))
         nn = n[:, j:].sum(axis=1)
         for i, c in enumerate(cfgs):
             k = np.asarray(ent["per"][c][expr], float)[:, j:].sum(axis=1)
             e, err = _eff(k, nn)
-            a.errorbar(x + off[i], e, yerr=err, marker="o", ms=3, lw=1, capsize=2, label=c)
+            a.errorbar(x, e, yerr=err, xerr=xerr, label=c, **_style(i))
         a.set_title(f"{ent['yvar']} >= {ye[j]:g}  ({int(nn.sum())} events)", fontsize=9)
         a.set_xlabel(LABELS.get(ent["xvar"], ent["xvar"]), fontsize=8)
         a.set_ylim(0, 105)
