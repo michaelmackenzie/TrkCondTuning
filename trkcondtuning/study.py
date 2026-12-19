@@ -15,6 +15,7 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -123,6 +124,143 @@ class Setting:
     def applies_to(self, kind: str) -> bool:
         """kind: 'trigger' or 'reco'."""
         return self.scope in (kind, "both")
+
+
+# --------------------------------------------------------------------------- parametric settings
+PARAM_TYPES = ("real", "int")
+
+
+@dataclass(frozen=True)
+class Param:
+    """One named parameter of a SettingTemplate: type "real" or "int", optional bounds and nominal."""
+    name: str
+    type: str = "real"
+    min: Optional[float] = None
+    max: Optional[float] = None
+    nominal: Optional[float] = None
+    description: str = ""
+
+    def __post_init__(self):
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.name):
+            raise ValueError(f"parameter {self.name!r}: name must be an identifier")
+        if self.type not in PARAM_TYPES:
+            raise ValueError(f"parameter {self.name}: type must be one of {PARAM_TYPES}")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"parameter {self.name}: min > max")
+        if self.nominal is not None:
+            self.check(self.nominal)
+
+    def check(self, v) -> float:
+        """The value as the parameter's python type; ValueError if not finite / integral / in bounds."""
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"parameter {self.name}: {v!r} is not a number")
+        if not math.isfinite(v):
+            raise ValueError(f"parameter {self.name}: {v!r} is not finite")
+        if self.type == "int":
+            if v != int(v):
+                raise ValueError(f"parameter {self.name}: {v!r} is not an integer")
+            v = int(v)
+        else:
+            v = float(v)
+        if (self.min is not None and v < self.min) or (self.max is not None and v > self.max):
+            raise ValueError(f"parameter {self.name}: {v} outside [{self.min}, {self.max}]")
+        return v
+
+    def format(self, v) -> str:
+        """Canonical text of a value (the same value always gives the same text): ints as they are,
+        reals with 10 significant digits and always with a '.' or exponent (fcl real)."""
+        v = self.check(v)
+        if self.type == "int":
+            return str(v)
+        t = format(v, ".10g")
+        if t == "-0":
+            t = "0"
+        return t if any(c in t for c in ".eE") else t + ".0"
+
+
+@dataclass(frozen=True)
+class SettingTemplate:
+    """
+    A parametric Setting: an fcl fragment (inline text or a file) with named placeholders
+    ``{name}`` (only the names of ``params`` are substituted; other braces, e.g. fcl tables, are
+    left alone) plus the parameter metadata. ``render(values)`` gives an ordinary Setting, so a
+    rendered setting behaves exactly like a hand-written one (scope, requires, group, order,
+    reco_base, ntuple_base, offline_branches are carried over from the template).
+
+    The rendered setting's name is ``<template name>-<8 hex digits>``, the hash of the canonical
+    value text, and its fcl text carries a header comment with the values, so the same values
+    always give the same name, fcl text and job keys.
+    """
+    name: str
+    params: Tuple[Param, ...]
+    text: Optional[str] = None
+    fcl: Optional[str] = None
+    scope: str = "trigger"
+    requires: Tuple[str, ...] = ()
+    group: Optional[str] = None
+    order: int = 0
+    description: str = ""
+    reco_base: Optional[str] = None
+    ntuple_base: Optional[str] = None
+    offline_branches: Tuple[Tuple[int, str], ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "params", tuple(self.params))
+        if (self.text is None) == (self.fcl is None):
+            raise ValueError(f"template {self.name}: give exactly one of fcl / text")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", self.name):
+            raise ValueError(f"template {self.name}: name must be [A-Za-z0-9_.-]")
+        names = [p.name for p in self.params]
+        if not names or len(set(names)) != len(names):
+            raise ValueError(f"template {self.name}: need at least one parameter, names must be unique: {names}")
+        body = self.body()
+        unused = [n for n in names if "{" + n + "}" not in body]
+        if unused:
+            raise ValueError(f"template {self.name}: placeholders of {unused} not in the fragment")
+        # validate the Setting fields once (scope, name, reco_base ...) with the nominal / min values
+        self.render(self.nominal_values(strict=False))
+
+    def body(self) -> str:
+        return self.text if self.text is not None else open(repo_path(self.fcl)).read()
+
+    def param(self, name: str) -> Param:
+        for p in self.params:
+            if p.name == name:
+                return p
+        raise KeyError(f"template {self.name} has no parameter {name}")
+
+    def nominal_values(self, strict: bool = True) -> Dict[str, float]:
+        """{name: nominal} (parameters without a nominal take the lower bound, then 0, unless strict)."""
+        out = {}
+        for p in self.params:
+            v = p.nominal
+            if v is None:
+                if strict:
+                    raise ValueError(f"template {self.name}: parameter {p.name} has no nominal")
+                v = p.min if p.min is not None else (p.max if p.max is not None else 0)
+            out[p.name] = v
+        return out
+
+    def canonical(self, values: Dict[str, float]) -> Dict[str, str]:
+        """{param: canonical text}; ValueError for missing / unknown / invalid values."""
+        missing = [p.name for p in self.params if p.name not in values]
+        extra = [k for k in values if k not in {p.name for p in self.params}]
+        if missing or extra:
+            raise ValueError(f"template {self.name}: missing parameters {missing}, unknown parameters {extra}")
+        return {p.name: p.format(values[p.name]) for p in self.params}
+
+    def render(self, values: Dict[str, float]) -> Setting:
+        """The Setting of these parameter values."""
+        canon = self.canonical(values)
+        h = hashlib.sha1(json.dumps(canon, sort_keys=True).encode()).hexdigest()[:8]
+        body = re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}",
+                      lambda m: canon[m.group(1)] if m.group(1) in canon else m.group(0), self.body())
+        vals = ", ".join(f"{k}={v}" for k, v in canon.items())
+        text = f"# template {self.name}: {vals}\n{body.rstrip()}\n"
+        desc = f"{self.description + ': ' if self.description else ''}{vals}"
+        return Setting(f"{self.name}-{h}", text=text, scope=self.scope, requires=self.requires, group=self.group,
+                       order=self.order, description=desc, reco_base=self.reco_base,
+                       ntuple_base=self.ntuple_base, offline_branches=self.offline_branches)
 
 
 # --------------------------------------------------------------------------- configurations
@@ -354,6 +492,8 @@ class Study:
     cosmic_paths  : paths reported for cosmic samples (default: report_paths)
     trigger_candidates, reco_candidates : Settings explored (reco_candidates may be scope 'both')
     timing_events : background events for the CPU timing job
+    templates     : parametric settings (SettingTemplate) for `tct eval-point` / the tct-kit server
+    holdout_samples : samples for sample_set "holdout" (disjoint inputs, distinct sample names)
     """
     name: str
     nominal: Config
@@ -371,6 +511,8 @@ class Study:
     explore: ExploreSettings = field(default_factory=ExploreSettings)
     timing_events: int = 16000
     description: str = ""
+    templates: List[SettingTemplate] = field(default_factory=list)
+    holdout_samples: List[Sample] = field(default_factory=list)
 
     def __post_init__(self):
         bad = [p for p in self.trigger_paths if p.startswith(("tpr_", "mpr_"))]
@@ -382,6 +524,9 @@ class Study:
         names = [c.name for c in self.configs()]
         if len(set(names)) != len(names):
             raise ValueError(f"duplicate configuration names {names}")
+        tn = [t.name for t in self.templates]
+        if len(set(tn)) != len(tn):
+            raise ValueError(f"duplicate template names {tn}")
 
     @staticmethod
     def all_paths(exprs: Sequence[str]) -> List[str]:
@@ -431,6 +576,12 @@ class Study:
                 return s
         raise KeyError(name)
 
+    def template(self, name: str) -> SettingTemplate:
+        for t in self.templates:
+            if t.name == name:
+                return t
+        raise KeyError(f"unknown template {name}; known: {[t.name for t in self.templates]}")
+
     def to_json(self) -> Dict:
         """Resolved study (fcl fragments rendered), for the work-directory record."""
         def cfg(c: Config):
@@ -447,7 +598,7 @@ class Study:
             if s.bins2d is None:
                 d.pop("bins2d")
             return d
-        return {"name": self.name, "description": self.description,
+        out = {"name": self.name, "description": self.description,
                 "configs": [cfg(c) for c in self.configs()],
                 "samples": [smp(s) for s in self.samples],
                 "trigger_paths": self.trigger_paths, "objective_paths": self.objective_paths,
@@ -457,6 +608,11 @@ class Study:
                 "reco_candidates": [dataclasses.asdict(s) | {"rendered": s.render()} for s in self.reco_candidates],
                 "offline": dataclasses.asdict(self.offline), "explore": dataclasses.asdict(self.explore),
                 "timing_events": self.timing_events}
+        if self.templates:   # only when set: study.json of studies without templates is unchanged
+            out["templates"] = [dataclasses.asdict(t) for t in self.templates]
+        if self.holdout_samples:
+            out["holdout_samples"] = [smp(s) for s in self.holdout_samples]
+        return out
 
 
 def load_study(path: str) -> Study:

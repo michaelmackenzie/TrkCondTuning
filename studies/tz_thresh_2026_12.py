@@ -18,7 +18,8 @@ from __future__ import annotations
 import os
 import sys
 
-from trkcondtuning.study import (Condition, Config, ExploreSettings, OfflineSelection, Setting, Study)
+from trkcondtuning.study import (Condition, Config, ExploreSettings, OfflineSelection, Param, Setting,
+                                 SettingTemplate, Study)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s2_short_seed_fit_2026_12 import SAMPLES as _S  # noqa: E402  (same samples)
@@ -52,6 +53,18 @@ REFERENCES = [
     cfg("nom_c1", "trigAprTZC1.fcl", "nominal APR, shared TZ C1"),
 ]
 
+# Parametric setting for `tct eval-point` / the tct-kit (Mu2eBO) server: the three TrigTZClusterFinder parameters of
+# the shared instance, applied after the baseline's s2_loss include (so it needs no group). Nominal = the defaults.
+# The bounds are placeholders for a search box, not validated limits.
+TZ_THRESH = SettingTemplate(
+    "tz_thresh",
+    text=("physics.producers.TrigTZClusterFinder.clusterThresh : {cluster_thresh}\n"
+          "physics.producers.TrigTZClusterFinder.recoverWindow : {recover_window}\n"
+          "physics.producers.TrigTZClusterFinder.chunkFitThresh : {chunk_fit_thresh}\n"),
+    params=(Param("cluster_thresh", "int", 5, 30, nominal=15), Param("recover_window", "real", 10., 100., nominal=30.),
+            Param("chunk_fit_thresh", "int", 2, 16, nominal=8)),
+    scope="trigger", description="shared TrigTZClusterFinder clusterThresh / recoverWindow / chunkFitThresh")
+
 STUDY = Study(
     name="tz_thresh_2026_12",
     description="Run 1A: TrigTZClusterFinder clusterThresh at trigger level on top of s2_loss, 75m70p paths",
@@ -59,4 +72,5 @@ STUDY = Study(
     trigger_paths=list(PATHS), objective_paths=OBJECTIVE, rate_paths=list(PATHS), report_paths=REPORT, cosmic_paths=COSMIC,
     trigger_candidates=[], reco_candidates=[], offline=OfflineSelection(),
     explore=ExploreSettings(rate_mode="tradeoff", rate_cost_hz=2000.), timing_events=16000,
+    templates=[TZ_THRESH],
 )
