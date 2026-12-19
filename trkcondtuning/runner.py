@@ -145,6 +145,7 @@ class Runner:
         self._procs: List[subprocess.Popen] = []
         self.node_aware = node_aware   # count the user's other mu2e processes against max_cores
         self._waiting = False
+        self._stop = False   # set by _kill_all: no job starts after a cancel
 
     # ------------------------------------------------------------------ one job
     def _run_one(self, job: Job) -> JobResult:
@@ -158,6 +159,8 @@ class Runner:
         with open(logpath, "w") as log:
             while True:
                 with self._lock:
+                    if self._stop:
+                        return JobResult(False, job.dir, False, job, 0.0, None)
                     others = (other_mu2e_processes({q.pid for q in self._procs})
                               if self.node_aware else 0)
                     if others + len(self._procs) < self.max_cores:
@@ -191,6 +194,7 @@ class Runner:
 
     def _kill_all(self):
         with self._lock:
+            self._stop = True
             procs = list(self._procs)
         for p in procs:
             try:

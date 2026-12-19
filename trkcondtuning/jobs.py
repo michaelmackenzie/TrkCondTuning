@@ -9,7 +9,7 @@ from __future__ import annotations
 import glob
 import json
 import os
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Callable, Dict, List, Optional, Sequence, Union
 
 from . import fclgen, inputs
 from .env import check_provenances, mu2e_env
@@ -172,11 +172,13 @@ def build_jobs(study: Study, configs: Sequence[Union[Config, str]], kinds: Seque
 
 
 def run(study: Study, configs: Sequence[Union[Config, str]], kinds: Sequence[str], wd: str, runner: Runner,
-        samples: Optional[Sequence[str]] = None, keep_art: bool = False, allow_mixed: bool = False) -> List[JobResult]:
+        samples: Optional[Sequence[str]] = None, keep_art: bool = False, allow_mixed: bool = False,
+        job_filter: Optional[Callable[[Job], bool]] = None) -> List[JobResult]:
     """Build and run the jobs of the given kinds for the configurations (all applicable samples,
     or those named in samples). The software provenance is checked against the last record of the
     work directory first (ProvenanceError if Offline / mu2e-trig-config / the build changed,
-    unless allow_mixed). Raises RuntimeError after all jobs finished if any failed."""
+    unless allow_mixed). job_filter(job) -> bool keeps only some of the built jobs (e.g. a subset of
+    the background groups). Raises RuntimeError after all jobs finished if any failed."""
     unknown = [k for k in kinds if k not in KINDS]
     if unknown:
         raise ValueError(f"unknown job kinds {unknown}; known: {KINDS}")
@@ -198,6 +200,8 @@ def run(study: Study, configs: Sequence[Union[Config, str]], kinds: Sequence[str
 
     check("run " + ",".join(kinds))
     jobs = build_jobs(study, configs, kinds, wd, samples, keep_art)
+    if job_filter is not None:
+        jobs = [j for j in jobs if job_filter(j)]
     for j in jobs:
         if j.musework is not None or runner.env is None:
             j.env = env_of(j.musework)

@@ -6,6 +6,9 @@ tct: command-line interface.
                 [--no-node-aware]
   tct status STUDY [--workdir WD]
   tct fcl STUDY --config C --kind K --sample S [--workdir WD]
+  tct eval-point STUDY --template T (--param k=v ... | --params-json J) [--kinds trig,timing,offline]
+                [--sample-set tune|holdout] [--bkg-groups N] [--cores N] [--dry-run] [--out FILE]
+                [--submit | --status HANDLE | --results HANDLE]     (trkcondtuning.evalpoint)
   tct explore STUDY [--phases reco trigger] [--cores N] [--no-node-aware]   (trkcondtuning.explore)
   tct evaluate STUDY [--configs ...]             (trkcondtuning.report)
   tct report STUDY [--configs ...]               (trkcondtuning.report)
@@ -92,6 +95,69 @@ def cmd_run(args) -> None:
                  allow_mixed=args.allow_mixed)
     except (RuntimeError, ValueError, FileNotFoundError) as e:
         sys.exit(f"ERROR: {e}")
+
+
+def _point_values(args, study: Study) -> dict:
+    """{param: value} from --params-json (JSON text or @file) and --param k=v (the latter win)."""
+    vals = {}
+    if args.params_json:
+        txt = args.params_json
+        if txt.startswith("@"):
+            txt = open(txt[1:]).read()
+        vals.update(json.loads(txt))
+    for kv in args.param or []:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            sys.exit(f"--param expects name=value, got {kv!r}")
+        try:
+            vals[k] = float(v) if any(c in v for c in ".eE") else int(v)
+        except ValueError:
+            sys.exit(f"--param {kv}: not a number")
+    return vals
+
+
+def cmd_eval_point(args) -> None:
+    from . import evalpoint
+    study = load_study(args.study)
+    wd = os.path.abspath(args.workdir or default_workdir(study))
+    try:
+        if args.status or args.results:
+            h = args.status or args.results
+            if args.status:
+                out = evalpoint.read_state(wd, h)
+            else:
+                out = evalpoint.read_results(wd, h)
+            print(json.dumps(out, indent=1, sort_keys=True))
+            return
+        if not args.template:
+            sys.exit("--template is required (known: " + ", ".join(t.name for t in study.templates) + ")")
+        values = _point_values(args, study)
+        kinds = evalpoint.parse_kinds(args.kinds)
+        req = evalpoint.request_dict(study, args.template, values, kinds, args.sample_set, args.bkg_groups)
+        if args.submit:
+            extra = ["--no-node-aware"] if args.no_node_aware else []
+            extra += ["--allow-mixed"] if args.allow_mixed else []
+            print(json.dumps(evalpoint.submit(study, args.study, wd, args.template, values, kinds, args.sample_set,
+                                              args.bkg_groups, args.cores, extra), indent=1))
+            return
+        existing = evalpoint._read_json(os.path.join(evalpoint.point_dir(wd, req["handle"]), "state.json"))
+        done = bool(existing and existing["state"] == "completed" and not args.force and not args.dry_run)
+        if not done:
+            wd, env = _prepare(args, study, record=not os.path.exists(os.path.join(wd, "study.json")))
+        runner = Runner(max_cores=args.cores, env=None if done else env, dry_run=args.dry_run,
+                        node_aware=not args.no_node_aware)
+        if args.dry_run:
+            res = evalpoint.evaluate(study, wd, args.template, values, kinds, args.sample_set, args.bkg_groups, runner)
+            print(json.dumps({"dry_run": True, **res["metadata"]}, indent=1))
+            return
+        res = evalpoint.run_point(study, wd, args.template, values, kinds, args.sample_set, args.bkg_groups,
+                                  runner, force=args.force)
+    except (evalpoint.EvalError, ValueError, KeyError, FileNotFoundError) as e:
+        sys.exit(f"ERROR: {e}")
+    if args.out:
+        with open(args.out, "w") as f:
+            json.dump(res, f, indent=1, sort_keys=True)
+    print(json.dumps({"handle": req["handle"], "metrics": res["metrics"]}, indent=1, sort_keys=True))
 
 
 def cmd_status(args) -> None:
@@ -233,6 +299,24 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--dry-run", action="store_true")
     node_aware(p)
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("eval-point", help="evaluate one parametric point (study template + values) vs the baseline")
+    common(p)
+    p.add_argument("--template", help="name of a SettingTemplate of the study")
+    p.add_argument("--param", action="append", metavar="NAME=VALUE", help="a template parameter (repeat)")
+    p.add_argument("--params-json", help="template parameters as a JSON object (text, or @file)")
+    p.add_argument("--kinds", default="trig", help="comma-separated subset of trig,timing,offline (default trig)")
+    p.add_argument("--sample-set", default="tune", choices=["tune", "holdout"])
+    p.add_argument("--bkg-groups", type=int, help="only the first N background groups (cheap screen)")
+    p.add_argument("--cores", type=int, default=8, help="max cores at once (default 8; hard limit 20)")
+    p.add_argument("--dry-run", action="store_true", help="list the jobs that would run; no metrics")
+    p.add_argument("--force", action="store_true", help="recompute a completed point")
+    p.add_argument("--out", help="also write the results JSON here")
+    p.add_argument("--submit", action="store_true", help="start detached; print the handle")
+    p.add_argument("--status", metavar="HANDLE", help="state of a submitted point")
+    p.add_argument("--results", metavar="HANDLE", help="results of a completed point")
+    node_aware(p)
+    p.set_defaults(func=cmd_eval_point)
 
     p = sub.add_parser("status", help="job counts per kind / config / sample")
     common(p)
