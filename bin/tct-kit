@@ -1,0 +1,6 @@
+#!/bin/bash
+# tct-kit: Mu2eBO native-kit MCP server (stdio) for `tct eval-point`. Needs an interpreter with the `mcp` package
+# (pyenv ana 2.8.0); set TCT_KIT_PYTHON to its python3 (default: python3 on PATH). See docs/tct_kit.md.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
+exec "${TCT_KIT_PYTHON:-python3}" -m trkcondtuning.kit_server "$@"

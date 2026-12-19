@@ -1,0 +1,22 @@
+# A Mu2eBO native-kit declaration for tct-kit (kits.toml format). Register it without touching Mu2eBO:
+#   export MU2EBO_KITS_PATH=/abs/path/to/TrkCondTuning/docs/examples/tct_kits.toml
+#   export TCT_ROOT=/abs/path/to/TrkCondTuning                 # this repository
+#   export TCT_KIT_PYTHON=$(pyenv which python3)               # after `pyenv ana 2.8.0` (has mcp 2)
+#   export TCT_MUSEWORK=/abs/path/to/muse/work/area            # the software build of the study (as for `tct run`)
+#   export TCT_WORKDIR=/exp/mu2e/data/users/$USER/tct          # work directories <TCT_WORKDIR>/<study>
+# The kit is declared exactly like Mu2eBO's [toykit]; the knobs (template parameters) are NOT listed here: they
+# are the step's `params` in the study JSON (see tz_thresh_bo.json).
+[tct]
+command = ["${TCT_KIT_PYTHON}", "${TCT_ROOT}/trkcondtuning/kit_server.py"]
+# the MCP SDK passes only a few variables to the child: the ones TCT needs to find its build and work directories
+env_passthrough = ["TCT_MUSEWORK", "TCT_WORKDIR", "TCT_KIT_STATE_DIR", "TCT_KIT_STUDIES"]
+set = { OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1" }
+study_keys = { tct_study = "string" }
+fixed_keys = { template = "string", sample_set = "string", kinds = "string", bkg_groups = "positive_int", cores = "positive_int", tct_workdir = "path" }
+accepts_lists = false
+check = true
+executors = ["local"]
+launch_stagger_s = 0
+poll_s = [30.0, 300.0]
+# submit only renders and starts a detached `tct eval-point`; status / results / cancel read its state files
+timeouts = { start = 120, submit = 120, status = 60, results = 60, check = 120, describe = 120, cancel = 60 }

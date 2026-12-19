@@ -5,6 +5,10 @@ so that the re-tuning of the Offline reconstruction and the trigger can be repea
 detector condition (e.g. an official realistic-conditions setup) with repeatable results.
 
 ## Status (last update 2026-12-19)
+- 2026-12-19 (later): plan items T4-T6 done on `bo-kit`: parametric Settings (`SettingTemplate`, template
+  `tz_thresh` in studies/tz_thresh_2026_12.py), `tct eval-point` (paired metrics JSON, `--submit/--status/--results`),
+  `tct-kit` Mu2eBO native-kit server (`trkcondtuning/kit_server.py`, docs/tct_kit.md). Open: holdout sample lists
+  (T7), timing comparability, kit q>1 core check, no real-job run yet (tests use faked jobs).
 - 2026-12-19: branch `bo-kit` = helixml-75m70p + pr-builds; plan for moving metrics into analysis-mcp and a
   Mu2eBO native contract kit (`tct-kit`) in `docs/plans/2026-12-19-mu2ebo-analysis-mcp-integration.md`.
 - 2026-12-17: `Config.musework` (one study, two software builds on the same input events), per-work-area
@@ -94,7 +98,7 @@ Metrics (each per configuration):
 setup.sh                    environment: muse setup of a work area + PYTHONPATH, PATH
 bin/tct                     CLI (python3 -m trkcondtuning.cli)
 trkcondtuning/
-  study.py                  Study / Condition / Setting / Config / Sample (the API; written first)
+  study.py                  Study / Condition / Setting / SettingTemplate / Config / Sample (the API; written first)
   env.py                    muse environment capture, provenance (git hashes, build)
   inputs.py                 sample file lists -> paths (mdh), fixed grouping
   fclgen.py                 job fcl generation (self-contained: templates + fragments inlined)
@@ -110,6 +114,8 @@ trkcondtuning/
   metrics/cosmic.py         cosmic efficiency by category
   metrics/timing.py         TimeTracker sqlite parsing
   explore.py                greedy reco + trigger exploration -> proposal
+  evalpoint.py              `tct eval-point`: one template point vs the baseline -> metrics JSON, detached runs
+  kit_server.py             tct-kit: Mu2eBO native contract kit (MCP stdio) on top of evalpoint (docs/tct_kit.md)
   knobs.py                  generated settings (e.g. a filter cut on a list of paths)
   report.py                 report.md + summary.json
   cli.py
@@ -296,3 +302,22 @@ def report(study, wd, configs) -> str      # results/report.md + summary.json
   chain started as a systemd user unit.
 - 2026-11-05: design; study.py API written. Implementation split: infrastructure (env,
   inputs, fclgen, runner, jobs, cli), metrics + report, exploration + study content.
+- 2026-12-19 (bo-kit, T4-T6 of docs/plans/2026-12-19-mu2ebo-analysis-mcp-integration.md): (T4) `study.SettingTemplate`
+  + `Param`: fcl fragment with {name} placeholders, real/int params with bounds/nominal, canonical value text
+  (ints as is, reals 10 significant digits with a '.'), setting name `<template>-<sha1 of canonical values[:8]>`;
+  Study gets `templates=` and `holdout_samples=` (empty by default; study.json unchanged then, test_backcompat ok).
+  Template `tz_thresh` (cluster_thresh int 5-30 nom 15, recover_window real 10-100 nom 30, chunk_fit_thresh int 2-16
+  nom 8; bounds are placeholders) sets physics.producers.TrigTZClusterFinder.{clusterThresh,recoverWindow,chunkFitThresh}
+  after the baseline's s2_loss include (no group). (T5) `tct eval-point` / evalpoint.py: handle = hash of study,
+  job keys, kinds, sample set, bkg_groups; trig+offline jobs in one submission (baseline + point, cosmic samples
+  skipped, first N bkg groups with --bkg-groups), then timing jobs of both together; metrics paired against the
+  baseline on common events (eff_or = OR of all objective paths; error sqrt(max(gain+loss,1))/N, rates likewise,
+  utility errors in quadrature). `--submit` = detached process (new session) with state in
+  <wd>/evalpoints/<handle>/; Runner: no job starts after _kill_all (cancel), jobs.run(job_filter=).
+  Dry run of the tz_thresh point against a scratch workdir: 32 trig + 2 timing jobs (--bkg-groups 2). (T6)
+  kit_server.py / bin/tct-kit / docs/tct_kit.md / docs/examples/{tct_kits.toml,tz_thresh_bo.json}: submit/status/
+  results/check/describe/cancel; handle = name (contract requirement), registry in $TCT_KIT_STATE_DIR/names.
+  Needs an interpreter with `mcp` (pyenv ana 2.8.0); tests/test_kit_server.py drives the store with faked jobs
+  and, under ana 2.8.0, an MCP stdio round trip. No real jobs were run. Open: timing is only comparable when
+  the baseline timing job runs in the same batch (cached baseline timing is reused), holdout sample lists (T7),
+  q>1 concurrency check, cpu_ratio is vs the baseline (the plan text says nominal).

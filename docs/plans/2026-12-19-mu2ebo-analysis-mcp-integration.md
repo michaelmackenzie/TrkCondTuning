@@ -1,6 +1,6 @@
 # Plan: TCT metrics in analysis-mcp, and TCT as a Mu2eBO kit
 
-Status: proposed, nothing implemented.
+Status: proposed. TCT items T4-T6 implemented on branch `bo-kit` (2026-12-19, see 4.2); nothing else yet.
 
 ## Summary and takeaways (last update 2026-12-19)
 
@@ -229,9 +229,9 @@ second set of TCT sample lists.
 | T1 | Make `metrics/*` call analysis-mcp `tools/` for A3/A4/A6/A7. **Pass criterion:** `tct check` reproduces the committed `reduced_tracker_2026_10` and `run1a_joint_reco_2026_12` references. |
 | T2 | Switch the trigger bits to truth-matched ones (after A2); compare against the unmatched ones on one study |
 | T3 | Offline fake/background-track metric on NoPrimary and cosmic samples (after or alongside A9) |
-| T4 | Parametric Settings: an fcl template plus a parameter dict, giving a Setting and a stable hash |
-| T5 | `tct eval-point`: one config in, a metrics JSON out; the core of the kit |
-| T6 | `tct-kit` MCP server (section 3.2), copying the structure of Mu2eBO `tests/toykit.py` |
+| T4 | **Done** (2026-12-19). Parametric Settings: an fcl template plus a parameter dict, giving a Setting and a stable hash (`study.SettingTemplate`; `tz_thresh` template) |
+| T5 | **Done** (2026-12-19; faked-job tests and a dry run, no real jobs yet). `tct eval-point`: one config in, a metrics JSON out; the core of the kit |
+| T6 | **Done** (2026-12-19; see `docs/tct_kit.md`). `tct-kit` MCP server (section 3.2), copying the structure of Mu2eBO `tests/toykit.py`. The handle is the submitted name (contract); `cpu_ratio` is vs the baseline |
 | T7 | Holdout sample lists and `sample_set` support |
 | T8 | Merge `pr-builds` (musework, bins, plots) into `main` first, so the kit has two-build pairing |
 

@@ -51,6 +51,8 @@ tct status   reduced_tracker_2026_10
 tct fcl      reduced_tracker_2026_10 --config reduced --kind trig --sample CeM   # inspect a job fcl
 tct check    reduced_tracker_2026_10 --reference results/reduced_tracker_2026_10/summary.json
 tct conditions reduced_tracker_2026_v02 --add reduced_tracker_2026_10   # compare tracker conditions
+tct eval-point tz_thresh_2026_12 --template tz_thresh --param cluster_thresh=12 --param recover_window=50 \
+    --param chunk_fit_thresh=6 --kinds trig,timing --bkg-groups 4   # one parametric point vs baseline (docs/tct_kit.md)
 ```
 
 `tct conditions` compares the conditions of the study's configurations (and of other studies'
