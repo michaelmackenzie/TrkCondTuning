@@ -128,10 +128,17 @@ class Setting:
 # --------------------------------------------------------------------------- configurations
 @dataclass(frozen=True)
 class Config:
-    """A condition plus an ordered set of settings. Its name is the work-directory key."""
+    """A condition plus an ordered set of settings. Its name is the work-directory key.
+
+    musework : muse work area (software build) the jobs of this configuration run in; environment
+               variables ($USER, ...) are expanded when it is used. None (default): the study's
+               default work area ($TCT_MUSEWORK). Lets one study compare two software builds
+               (e.g. a CI build of main vs a build with a PR) on the same input events.
+    """
     name: str
     condition: Condition
     settings: Tuple[Setting, ...] = ()
+    musework: Optional[str] = None
 
     def __post_init__(self):
         if not re.fullmatch(r"[A-Za-z0-9_.+-]+", self.name):
@@ -173,17 +180,26 @@ class Config:
         """Settings applying to kind ('trigger' / 'reco'), in include order (stable)."""
         return sorted((s for s in self.settings if s.applies_to(kind)), key=lambda s: s.order)
 
-    def with_settings(self, *extra: Setting, name: Optional[str] = None) -> "Config":
+    def with_settings(self, *extra: Setting, name: Optional[str] = None,
+                      musework: Optional[str] = None) -> "Config":
+        """This configuration plus extra settings; keeps the work area (musework=... overrides it)."""
         sets = self.settings + tuple(extra)
-        return Config(name or config_name(self.condition.name, sets), self.condition, sets)
+        return Config(name or config_name(self.condition.name, sets), self.condition, sets,
+                      musework if musework is not None else self.musework)
+
+    def musework_path(self) -> Optional[str]:
+        """The work area with environment variables expanded (None: the study default)."""
+        return os.path.expandvars(self.musework) if self.musework else None
 
     def key(self, kind: str) -> str:
         """Hash of what a job of this kind depends on (condition + applicable settings)."""
         cond = dataclasses.asdict(self.condition)
         if cond.get("redigitize", True):   # default: keep the keys of studies made before the field
             cond.pop("redigitize", None)
-        payload = json.dumps({"condition": cond,
-                              "settings": [s.render() for s in self.ordered(kind)]}, sort_keys=True)
+        d = {"condition": cond, "settings": [s.render() for s in self.ordered(kind)]}
+        if self.musework:   # only when set: keys of single-build studies are unchanged
+            d["musework"] = self.musework_path()
+        payload = json.dumps(d, sort_keys=True)
         return hashlib.sha1(payload.encode()).hexdigest()[:12]
 
 
@@ -214,6 +230,15 @@ class Sample:
     pmin       : Offline momentum threshold for 'reconstructable' [MeV/c]
     duty_factor: background: spill duty factor for rates (1BB 0.323, 2BB 0.246)
     microbunch_ns : background: microbunch period [ns] (1695)
+    bins       : signal only: ((variable, edges), ...) for the binned trigger efficiency, e.g.
+                 (("p", (70., 75., ..., 120.)), ("nsh", (0, 10, 13, 16, 20, 25, 30, 40, 60, 1000))).
+                 variable = a truth branch of the trigger jobs' tree aprAna/helices (p [MeV/c] at
+                 the tracker entrance, nsh = straw hits of the signal particle, pdg, ...);
+                 bin = lo <= x < hi (the last bin includes its upper edge)
+    bins2d     : signal only: ((xvariable, xedges, yvariable, yedges), ...) for 2D binned trigger
+                 efficiency maps (same variables and bin convention as bins), e.g.
+                 (("p", P_EDGES, "nsh", NSH_EDGES),); the report also draws efficiency vs x for
+                 y >= each interior y edge (cumulative in y)
     """
     name: str
     files: str
@@ -226,10 +251,39 @@ class Sample:
     duty_factor: float = 0.323
     microbunch_ns: float = 1695.
     description: str = ""
+    bins: Optional[Tuple[Tuple[str, Tuple[float, ...]], ...]] = None
+    bins2d: Optional[Tuple[Tuple[str, Tuple[float, ...], str, Tuple[float, ...]], ...]] = None
 
     def __post_init__(self):
         if self.role not in ROLES:
             raise ValueError(f"sample {self.name}: role must be one of {ROLES}")
+        if self.bins is not None:
+            if self.role != "signal":
+                raise ValueError(f"sample {self.name}: bins are for signal samples")
+            b = tuple((str(v), tuple(float(e) for e in edges)) for v, edges in self.bins)
+            for v, edges in b:
+                if len(edges) < 2 or any(b_ <= a for a, b_ in zip(edges, edges[1:])):
+                    raise ValueError(f"sample {self.name}: bins of {v} need >= 2 increasing edges")
+            if len({v for v, _ in b}) != len(b):
+                raise ValueError(f"sample {self.name}: duplicate bin variables")
+            object.__setattr__(self, "bins", b)   # hashable normal form (tuples of floats)
+        if self.bins2d is not None:
+            if self.role != "signal":
+                raise ValueError(f"sample {self.name}: bins2d are for signal samples")
+            b2 = []
+            for ent in self.bins2d:
+                if len(ent) != 4:
+                    raise ValueError(f"sample {self.name}: bins2d entries are (xvar, xedges, yvar, yedges)")
+                xv, xe, yv, ye = str(ent[0]), tuple(float(e) for e in ent[1]), str(ent[2]), tuple(float(e) for e in ent[3])
+                for v, edges in ((xv, xe), (yv, ye)):
+                    if len(edges) < 2 or any(b_ <= a for a, b_ in zip(edges, edges[1:])):
+                        raise ValueError(f"sample {self.name}: bins2d of {v} need >= 2 increasing edges")
+                if xv == yv:
+                    raise ValueError(f"sample {self.name}: bins2d needs two different variables")
+                b2.append((xv, xe, yv, ye))
+            if len({(e[0], e[2]) for e in b2}) != len(b2):
+                raise ValueError(f"sample {self.name}: duplicate bins2d variable pairs")
+            object.__setattr__(self, "bins2d", tuple(b2))
 
 
 # --------------------------------------------------------------------------- selections
@@ -353,6 +407,15 @@ class Study:
     def configs(self) -> List[Config]:
         return [self.nominal, self.baseline] + list(self.references)
 
+    def museworks(self) -> List[Optional[str]]:
+        """Distinct work areas of the configurations (expanded; None = the default area), in order."""
+        out: List[Optional[str]] = []
+        for c in self.configs():
+            w = c.musework_path()
+            if w not in out:
+                out.append(w)
+        return out
+
     def samples_by_role(self, role: str) -> List[Sample]:
         return [s for s in self.samples if s.role == role]
 
@@ -371,11 +434,22 @@ class Study:
     def to_json(self) -> Dict:
         """Resolved study (fcl fragments rendered), for the work-directory record."""
         def cfg(c: Config):
-            return {"name": c.name, "condition": dataclasses.asdict(c.condition),
-                    "settings": [dataclasses.asdict(s) | {"rendered": s.render()} for s in c.settings]}
+            d = {"name": c.name, "condition": dataclasses.asdict(c.condition),
+                 "settings": [dataclasses.asdict(s) | {"rendered": s.render()} for s in c.settings]}
+            if c.musework:   # only when set: study.json of single-build studies is unchanged
+                d["musework"] = c.musework_path()
+            return d
+
+        def smp(s: Sample):
+            d = dataclasses.asdict(s)
+            if s.bins is None:
+                d.pop("bins")
+            if s.bins2d is None:
+                d.pop("bins2d")
+            return d
         return {"name": self.name, "description": self.description,
                 "configs": [cfg(c) for c in self.configs()],
-                "samples": [dataclasses.asdict(s) for s in self.samples],
+                "samples": [smp(s) for s in self.samples],
                 "trigger_paths": self.trigger_paths, "objective_paths": self.objective_paths,
                 "rate_paths": self.get_rate_paths(), "report_paths": self.get_report_paths(),
                 "cosmic_paths": self.get_cosmic_paths(),

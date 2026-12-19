@@ -1,0 +1,5 @@
+/pnfs/mu2e/tape/phy-sim/dig/mu2e/FlateMinusMix1BB/MDC2025be_best_v2_0/art/3a/5f/dig.mu2e.FlateMinusMix1BB.MDC2025be_best_v2_0.001430_00000035.art
+/pnfs/mu2e/tape/phy-sim/dig/mu2e/FlateMinusMix1BB/MDC2025be_best_v2_0/art/eb/7a/dig.mu2e.FlateMinusMix1BB.MDC2025be_best_v2_0.001430_00000036.art
+/pnfs/mu2e/tape/phy-sim/dig/mu2e/FlateMinusMix1BB/MDC2025be_best_v2_0/art/66/71/dig.mu2e.FlateMinusMix1BB.MDC2025be_best_v2_0.001430_00000037.art
+/pnfs/mu2e/tape/phy-sim/dig/mu2e/FlateMinusMix1BB/MDC2025be_best_v2_0/art/6e/50/dig.mu2e.FlateMinusMix1BB.MDC2025be_best_v2_0.001430_00000038.art
+/pnfs/mu2e/tape/phy-sim/dig/mu2e/FlateMinusMix1BB/MDC2025be_best_v2_0/art/bb/8f/dig.mu2e.FlateMinusMix1BB.MDC2025be_best_v2_0.001430_00000039.art

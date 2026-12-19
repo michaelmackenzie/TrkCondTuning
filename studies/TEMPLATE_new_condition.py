@@ -49,6 +49,11 @@ condition = Condition(
 # 3. NOMINAL: conditions the input mixes were made with (MDC2025au_best_v1_3)
 nominal = Config("nominal", Condition("nominal", "Sim_best", "v1_3"))
 baseline = Config("new_condition", condition)
+# To compare two SOFTWARE builds (e.g. a CI build of main vs a work area with a PR built locally) on the
+# same input events, give the configurations different muse work areas (env vars expanded):
+#   Config("nominal", Condition(...), musework="/path/to/ci_backed_musework")
+#   Config("pr", Condition(...), musework="/exp/mu2e/app/users/$USER/pr_musework")
+# musework=None (default) = $TCT_MUSEWORK. Provenance is then recorded and checked per work area.
 
 # 5. PATHS (EDIT: the paths under study)
 CPR = [f"cpr_TrkDe_{v}" for v in ("75m70p", "75m70p_D0200")]
@@ -69,6 +74,9 @@ offline_loose = Setting("offline_helix_loose", fcl="fragments/reco/offline_helix
                         scope="reco")
 
 # 4. SAMPLES: the same fixed lists as the reduced-tracker study
+# Signal samples take bins=((variable, edges), ...) for the trigger efficiency vs truth variables of
+# aprAna/helices, e.g. flat-momentum samples: bins=(("p", (70., 75., 80., 90., 100., 110., 120.)),
+# ("nsh", (0, 10, 13, 16, 20, 25, 30, 40, 60, 1000))); the report gets one table per variable.
 SAMPLES = [
     Sample("CeM", "samples/CeM_MDC2025au_1BB.txt", role="signal", nfiles=2, nevents=2000, pdg=11, pmin=75.),
     Sample("CeP", "samples/CeP_MDC2025au_1BB.txt", role="signal", nfiles=2, nevents=2000, pdg=-11, pmin=70.),

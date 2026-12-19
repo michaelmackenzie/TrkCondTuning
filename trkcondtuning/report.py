@@ -18,6 +18,7 @@ import os
 import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from . import plots
 from .metrics import artlog, cosmic, offline, resolution, stage, timing, trigger
 from .study import Study
 
@@ -250,6 +251,64 @@ def _sec_takeaway(study, metrics, names, nominal):
         for w in _warns(metrics, "signal", s.name) + _warns(metrics, "offline", s.name):
             out.append(f"- WARNING {w}")
         out.append("")
+        bt = _binned_tables(study, s, metrics, names, nominal)
+        if bt:
+            out.append(bt)
+    return "\n".join(out)
+
+
+def _binned_exprs(study) -> List[str]:
+    """Expressions of the binned tables / plots: objective paths, plus the report paths when <= 3."""
+    rp = study.get_report_paths()
+    return _unique(list(study.objective_paths) + (list(rp) if len(rp) <= 3 else []))
+
+
+def _sec_eff_plots(study, wd, metrics, names, nominal) -> str:
+    """Binned efficiency plots (plots.efficiency) in <results>/plots, linked from the report."""
+    try:
+        figs = plots.efficiency(study, metrics, names, nominal, _binned_exprs(study),
+                                os.path.join(results_dir(wd), "plots"))
+    except Exception as ex:   # plots are an extra: never lose the report over them
+        return f"### Binned efficiency plots\n\nWARNING: plotting failed: {type(ex).__name__}: {ex}\n"
+    if not any(figs.values()):
+        return ""
+    out = ["### Binned efficiency plots\n",
+           "Binomial errors; difference panels / maps are relative to the nominal configuration "
+           f"`{nominal}` (errors in quadrature, conservative for paired events). PDF versions next to the PNGs.\n"]
+    for sname, fl in figs.items():
+        for cap, f in fl:
+            out.append(f"![{cap}](plots/{f})\n")
+    return "\n".join(out)
+
+
+def _binned_tables(study, s, metrics, names, nominal) -> str:
+    """Trigger efficiency per bin (Sample.bins): per variable and objective expression (plus the
+    report paths when there are at most 3) one table, rows = bins, columns = configurations."""
+    if not getattr(s, "bins", None):
+        return ""
+    exprs = _binned_exprs(study)
+    out = []
+    for var, _ in s.bins:
+        per = {c: _get(metrics[c], "signal", s.name, "bins", var, default={}) or {} for c in names}
+        outside = {c: _get(metrics[c], "signal", s.name, "bins_outside", var) for c in names}
+        for e in exprs:
+            tabs = {c: per[c].get(e) for c in names if per[c].get(e)}
+            if not tabs:
+                continue
+            ref = tabs[nominal] if nominal in tabs else next(iter(tabs.values()))
+            rows = []
+            for i, b in enumerate(ref):
+                cells = [f"{b[0]:g}-{b[1]:g}", str(b[2])]
+                for c in names:
+                    r = tabs.get(c)
+                    cells.append(_pe(r[i][3], r[i][2]) if r and i < len(r) else "-")
+                rows.append(cells)
+            out.append(f"Trigger efficiency {_lab(e)} of {s.name} vs `{var}` (percent ± binomial error; n = events "
+                       f"per bin in {nominal if nominal in tabs else 'the first configuration'}):\n")
+            out.append(_table([var, "n"] + names, rows))
+        ov = {c: n for c, n in outside.items() if n}
+        if ov:
+            out.append(f"Events outside all `{var}` bins: " + ", ".join(f"{c} {n}" for c, n in ov.items()) + ".\n")
     return "\n".join(out)
 
 
@@ -438,12 +497,13 @@ def _sec_timing(study, metrics, names, nominal):
     return "\n".join(out)
 
 
-def _provenance(wd: str) -> Tuple[List[dict], List[str]]:
-    recs = []
-    for f in sorted(glob.glob(os.path.join(wd, "provenance", "*.json"))):
-        r = _read_json(f)
-        if r:
-            recs.append(r)
+def _provenance(wd: str, recs: Optional[List[dict]] = None) -> Tuple[List[dict], List[str]]:
+    if recs is None:
+        recs = []
+        for f in sorted(glob.glob(os.path.join(wd, "provenance", "*.json"))):
+            r = _read_json(f)
+            if r:
+                recs.append(r)
     mixed = []
     if recs:
         for r in KEY_REPOS:
@@ -455,47 +515,72 @@ def _provenance(wd: str) -> Tuple[List[dict], List[str]]:
     return recs, mixed
 
 
+def _prov_block(recs: List[dict], mixed: List[str]) -> List[str]:
+    """Report lines of the provenance records of ONE work area."""
+    out = []
+    last = recs[-1]
+    out.append(f"{len(recs)} provenance record(s); last: {last.get('time_utc', '?')} on {last.get('host', '?')} "
+               f"(user {last.get('user', '?')}), muse build `{last.get('build', '?')}`.\n")
+    rows = []
+    repos = last.get("repos", {})
+    for r in list(KEY_REPOS) + [k for k in repos if k not in KEY_REPOS and repos[k].get("dirty")]:
+        if r in repos:
+            v = repos[r]
+            rows.append([r, (v.get("hash") or "-")[:10], v.get("branch", "-"), "yes" if v.get("dirty") else "no",
+                         v.get("diff", "")])
+    t = last.get("tct")
+    if t:
+        rows.append(["TrkCondTuning", (t.get("hash") or "-")[:10], t.get("branch", "-"), "yes" if t.get("dirty") else "no",
+                     t.get("diff", "")])
+    if last.get("backing"):
+        out.append("Release backing chain of the work area: " + " -> ".join(f"`{b}`" for b in last["backing"]) + "\n")
+    out.append(_table(["repository", "HEAD", "branch", "dirty", "diff hash"], rows))
+    for m in mixed:
+        out.append(f"- WARNING {m}")
+    if any(v.get("dirty") for k, v in repos.items() if k in KEY_REPOS):
+        out.append("- WARNING a key repository has uncommitted changes: results are reproducible only with the "
+                   "same working-tree state (see the diff hash).")
+    out.append("")
+    return out
+
+
 def _sec_provenance(study, wd, names):
     out = ["## 7. Provenance and configurations\n"]
-    recs, mixed = _provenance(wd)
+    recs, _ = _provenance(wd)
+    # records per work area (several work areas in one study: Config.musework)
+    areas: Dict[str, List[dict]] = {}
+    for r in recs:
+        areas.setdefault(r.get("musework") or "", []).append(r)
     if not recs:
         out.append("no provenance records in `<wd>/provenance/`.\n")
+    elif len(areas) == 1:
+        out += _prov_block(*_provenance(wd, recs))
     else:
-        last = recs[-1]
-        out.append(f"{len(recs)} provenance record(s); last: {last.get('time_utc', '?')} on {last.get('host', '?')} "
-                   f"(user {last.get('user', '?')}), muse build `{last.get('build', '?')}`.\n")
-        rows = []
-        repos = last.get("repos", {})
-        for r in list(KEY_REPOS) + [k for k in repos if k not in KEY_REPOS and repos[k].get("dirty")]:
-            if r in repos:
-                v = repos[r]
-                rows.append([r, (v.get("hash") or "-")[:10], v.get("branch", "-"), "yes" if v.get("dirty") else "no",
-                             v.get("diff", "")])
-        t = last.get("tct")
-        if t:
-            rows.append(["TrkCondTuning", (t.get("hash") or "-")[:10], t.get("branch", "-"), "yes" if t.get("dirty") else "no",
-                         t.get("diff", "")])
-        if last.get("backing"):
-            out.append("Release backing chain of the work area: " + " -> ".join(f"`{b}`" for b in last["backing"]) + "\n")
-        out.append(_table(["repository", "HEAD", "branch", "dirty", "diff hash"], rows))
-        for m in mixed:
-            out.append(f"- WARNING {m}")
-        if any(v.get("dirty") for k, v in repos.items() if k in KEY_REPOS):
-            out.append("- WARNING a key repository has uncommitted changes: results are reproducible only with the "
-                       "same working-tree state (see the diff hash).")
-        out.append("")
+        cfg_area: Dict[str, List[str]] = {}
+        for c in study.configs():
+            w = c.musework_path()
+            key = os.path.realpath(w) if w else ""
+            cfg_area.setdefault(key, []).append(c.name)
+        default_cfgs = cfg_area.pop("", [])
+        out.append(f"{len(areas)} work areas (Config.musework); each is compared only with its own earlier records.\n")
+        for w, rs in areas.items():
+            users = cfg_area.get(w) or (default_cfgs if w not in cfg_area else [])
+            out.append(f"### Work area `{w}`" + (f" (configurations: {', '.join(users)})" if users else "") + "\n")
+            out += _prov_block(*_provenance(wd, rs))
     sj = _read_json(os.path.join(wd, "study.json")) or study.to_json()
     prop = proposed_entry(wd)
     rows = []
+    multi = any(c.get("musework") for c in sj.get("configs", []))
     for c in sj.get("configs", []):
         rows.append([c["name"], c["condition"]["name"] + f" ({c['condition']['db_purpose']} {c['condition']['db_version']})",
-                     ", ".join(s["name"] for s in c.get("settings", [])) or "-"])
+                     ", ".join(s["name"] for s in c.get("settings", [])) or "-"]
+                    + ([c.get("musework") or "(default)"] if multi else []))
     if prop and prop["name"] not in [r[0] for r in rows]:
         base = sj["configs"][1]["condition"] if len(sj.get("configs", [])) > 1 else {}
         rows.append([prop["name"], (base.get("name", "?") + " (as baseline)") if base else "?",
-                     ", ".join(prop.get("settings", [])) or "-"])
+                     ", ".join(prop.get("settings", [])) or "-"] + (["(as baseline)"] if multi else []))
     out.append("Configurations:\n")
-    out.append(_table(["configuration", "condition", "settings"], rows))
+    out.append(_table(["configuration", "condition", "settings"] + (["work area"] if multi else []), rows))
     out.append(f"Study `{study.name}`: trigger paths {', '.join(study.trigger_paths)}; objective "
                f"{', '.join(_lab(p) for p in study.objective_paths)}.\n")
     return "\n".join(out)
@@ -562,6 +647,8 @@ def report(study: Study, wd: str, configs=None, refresh: bool = False) -> str:
         parts.append("Notes (missing inputs / errors):\n\n" + "\n".join(notes) + "\n")
     for sec in (_sec_takeaway, _sec_background, _sec_stage, _sec_resolution, _sec_cosmic, _sec_timing):
         parts.append(sec(study, metrics, names, nominal))
+        if sec is _sec_takeaway:
+            parts.append(_sec_eff_plots(study, wd, metrics, names, nominal))
     parts.append(_sec_provenance(study, wd, names))
     md = "\n".join(parts)
     rd = results_dir(wd)

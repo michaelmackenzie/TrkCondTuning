@@ -3,9 +3,10 @@ tct: command-line interface.
 
   tct run STUDY [--configs C ...] [--kinds trig offline stage timing] [--samples S ...]
                 [--cores N] [--workdir WD] [--keep-art] [--dry-run] [--allow-mixed]
+                [--no-node-aware]
   tct status STUDY [--workdir WD]
   tct fcl STUDY --config C --kind K --sample S [--workdir WD]
-  tct explore STUDY [--phases reco trigger]      (trkcondtuning.explore)
+  tct explore STUDY [--phases reco trigger] [--cores N] [--no-node-aware]   (trkcondtuning.explore)
   tct evaluate STUDY [--configs ...]             (trkcondtuning.report)
   tct report STUDY [--configs ...]               (trkcondtuning.report)
   tct check STUDY --reference summary.json       (trkcondtuning.report)
@@ -60,16 +61,18 @@ def _prepare(args, study: Study, record: bool = True):
     """Work directory, environment, study.json and a provenance record."""
     wd = os.path.abspath(args.workdir or default_workdir(study))
     os.makedirs(wd, exist_ok=True)
-    env = envmod.mu2e_env(workdir=wd)
+    # one environment / provenance record per work area of the study's configurations
+    envs = envmod.envs_for(study.configs(), wd)
+    env = envmod.mu2e_env(workdir=wd) if None in study.museworks() else next(iter(envs.values()))
     try:
-        prov, _ = envmod.check_provenance(wd, env, allow_mixed=getattr(args, "allow_mixed", False),
-                                          command=" ".join(sys.argv[1:]), record=record)
+        provs = envmod.check_provenances(wd, list(envs.values()), allow_mixed=getattr(args, "allow_mixed", False),
+                                         command=" ".join(sys.argv[1:]), record=record)
     except envmod.ProvenanceError as e:
         sys.exit(str(e))
     if record:
         with open(os.path.join(wd, "study.json"), "w") as f:
             json.dump(study.to_json(), f, indent=1)
-    print(envmod.format_provenance(prov), flush=True)
+    print(envmod.format_provenances([p for p, _ in provs]), flush=True)
     return wd, env
 
 
@@ -79,7 +82,8 @@ def cmd_run(args) -> None:
     configs = _configs(study, args.configs, wd)
     kinds = args.kinds or ALL_KINDS
     try:
-        runner = Runner(max_cores=args.cores, env=env, dry_run=args.dry_run)
+        runner = Runner(max_cores=args.cores, env=env, dry_run=args.dry_run,
+                        node_aware=not args.no_node_aware)
     except ValueError as e:
         sys.exit(f"ERROR: {e}")
     print(f"work directory {wd}", flush=True)
@@ -155,7 +159,7 @@ def cmd_explore(args) -> None:
     study = load_study(args.study)
     wd, env = _prepare(args, study)
     explore = _lazy("explore")
-    runner = Runner(max_cores=args.cores, env=env)
+    runner = Runner(max_cores=args.cores, env=env, node_aware=not args.no_node_aware)
     explore.explore(study, wd, runner, tuple(args.phases))
 
 
@@ -186,7 +190,6 @@ def cmd_conditions(args) -> None:
     study = load_study(args.study)
     wd = os.path.abspath(args.workdir or default_workdir(study))
     os.makedirs(wd, exist_ok=True)
-    env = envmod.mu2e_env(workdir=wd)
     cfgs = [(c.name, c) for c in _configs(study, args.configs, wd)]
     if cfgs[0][1] is not study.nominal:
         cfgs.insert(0, (study.nominal.name, study.nominal))   # reference for the redigi checks
@@ -198,7 +201,7 @@ def cmd_conditions(args) -> None:
             sys.exit(f"unknown config {name} in {other}")
         cfgs.append((f"{ostudy.name}:{c.name}", c))
     run = args.run or conditions.sample_run(study)
-    res = conditions.compare(cfgs, run, env, wd, input_use_status=args.input_use_status)
+    res = conditions.compare(cfgs, run, lambda c: envmod.config_env(c, wd), wd, input_use_status=args.input_use_status)
     j, m = conditions.write(res, wd)
     print(open(m).read())
     print(f"written: {j}\n         {m}")
@@ -216,6 +219,11 @@ def main(argv: Optional[List[str]] = None) -> None:
         if configs:
             p.add_argument("--configs", nargs="+", help="configuration names (default: study.configs())")
 
+    def node_aware(p):
+        p.add_argument("--no-node-aware", action="store_true",
+                       help="do not count the user's other mu2e processes on the node against --cores "
+                       "(only this command's jobs; the 20-core hard limit still applies to them)")
+
     p = sub.add_parser("run", help="build and run jobs")
     common(p, True)
     p.add_argument("--kinds", nargs="+", choices=ALL_KINDS, help="job kinds (default: all applicable)")
@@ -223,6 +231,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--cores", type=int, default=16, help="max cores at once (default 16; hard limit 20)")
     p.add_argument("--keep-art", action="store_true", help="keep dig.art / mcs.art of offline jobs")
     p.add_argument("--dry-run", action="store_true")
+    node_aware(p)
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("status", help="job counts per kind / config / sample")
@@ -240,6 +249,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     common(p)
     p.add_argument("--phases", nargs="+", default=["reco", "trigger"], choices=["reco", "trigger"])
     p.add_argument("--cores", type=int, default=16)
+    node_aware(p)
     p.set_defaults(func=cmd_explore)
 
     p = sub.add_parser("evaluate", help="compute all metrics (report.evaluate)")

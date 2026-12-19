@@ -50,6 +50,9 @@ class Job:
     files    : extra text files to write into the job directory {filename: text} (job.fcl, ...)
     inputs   : input file paths (written to inputs.txt)
     nsteps   : number of mu2e steps in cmd.sh (each must report a clean art exit)
+    musework : muse work area of the job's configuration (None: the runner's default environment);
+               part of the cache key when set
+    env      : environment of the job (default: the runner's env); set by jobs.run per work area
     """
     kind: str
     config: str
@@ -60,16 +63,20 @@ class Job:
     files: Dict[str, str] = field(default_factory=dict)
     inputs: List[str] = field(default_factory=list)
     nsteps: int = 1
+    musework: Optional[str] = None
+    env: Optional[Dict[str, str]] = field(default=None, repr=False, compare=False)
 
     @property
     def key(self) -> str:
-        """sha1 of the job's fcl files + inputs.txt + cmd.sh."""
+        """sha1 of the job's fcl files + inputs.txt + cmd.sh (+ work area if set)."""
         h = hashlib.sha1()
         for n in sorted(self.files):
             if n.endswith(".fcl") and n != "job.dump.fcl":
                 h.update(n.encode()); h.update(self.files[n].encode())
         h.update("\n".join(self.inputs).encode())
         h.update(self.cmd.encode())
+        if self.musework:   # only when set: keys of single-build studies are unchanged
+            h.update(b"musework:" + self.musework.encode())
         return h.hexdigest()[:16]
 
     @property
@@ -159,7 +166,7 @@ class Runner:
                             self._waiting = False
                         t0 = time.time()
                         p = subprocess.Popen(["bash", os.path.join(job.dir, "cmd.sh")], cwd=job.dir,
-                                             env=self.env, stdout=log, stderr=subprocess.STDOUT,
+                                             env=job.env if job.env is not None else self.env, stdout=log, stderr=subprocess.STDOUT,
                                              start_new_session=True)
                         self._procs.append(p)
                         break
