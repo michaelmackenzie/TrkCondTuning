@@ -20,7 +20,9 @@ apr / cpr paths are not touched by either PR: their bits must be identical betwe
 (a check of the pairing).
 
 Condition: Run 1A defaults (Sim_best v2_0), retrigger mode (inputs MDC2025be_best_v2_0).
-Trigger + timing jobs only (no Offline reco / stage diagnostics). No exploration.
+Trigger + timing jobs (2026-12-17); Offline reco + stage jobs for nominal and pr on the signal samples added
+2026-12-19 (EventNtuple d429508 + ArtAnalysis 5523b7b cloned and built in both work areas). No exploration.
+Configuration scan of the mpr path: studies/mpr_scan_2026_12.py.
 """
 from __future__ import annotations
 
@@ -63,10 +65,17 @@ physics.{MPR} : [ @sequence::TrigRecoSequences.cfoDataGen,
     MprTrkDe80m70pD0200KSFilter, MprTrkDe80m70pD0200TriggerInfoMerger ]
 """, description="mpr path without TrigTimeClusterFinder / TC filter (RMHF time windows only)")
 
+old_tc_reco = Setting("old_tc_defaults_reco", scope="reco", text="".join(f"""\
+physics.producers.TimeClusterFinder{x}.CaloClusterMinE : 50.0
+physics.producers.TimeClusterFinder{x}.Tmax : 100000.0
+""" for x in ("De", "Ue", "Dmu", "Umu")), description="Offline reco TimeClusterFinder{De,Ue,Dmu,Umu} with the pre-PR "
+    "TimeClusterFinder defaults (CaloClusterMinE 50, Tmax 1e5): is the PR's Offline efficiency loss from them?")
+
 pr = Config("pr", run1a, musework=PR_AREA)
 REFERENCES = [
     pr.with_settings(old_tc, name="pr_oldtc"),
     pr.with_settings(no_tc, name="pr_notc"),
+    pr.with_settings(old_tc_reco, name="pr_oldtc_reco"),   # 2026-12-19: Offline only (trig = pr)
 ]
 
 # ----------------------------------------------------------------- samples (Run 1A, MDC2025be_best_v2_0)
