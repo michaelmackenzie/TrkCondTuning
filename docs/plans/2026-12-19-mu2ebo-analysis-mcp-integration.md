@@ -1,6 +1,9 @@
 # Plan: TCT metrics in analysis-mcp, and TCT as a Mu2eBO kit
 
-Status: proposed. TCT items T4-T6 implemented on branch `bo-kit` (2026-12-19, see 4.2); nothing else yet.
+Status (2026-12-19), all local branches, nothing pushed:
+- TCT T4-T6 are on `bo-kit`.
+- analysis-mcp A1, A3, A4 and A6 are on `tct-metrics` (from v01_08_00).
+- Mu2eBO B1 is on `external-kits-path` (from v00_18_00).
 
 ## Summary and takeaways (last update 2026-12-19)
 
@@ -211,12 +214,12 @@ second set of TCT sample lists.
 
 | # | Item | Priority |
 |---|---|---|
-| A1 | Thread limits in `mu2e_job.py`: `--nthreads 1 --nschedules 1`, OPENBLAS/OMP/MKL = 1 | P0 |
+| A1 | **Done** (`tct-metrics` 99e628c). Thread limits in `mu2e_job.py`: `--nthreads 1 --nschedules 1`, OPENBLAS/OMP/MKL = 1 | P0 |
 | A2 | Rebase and commit `trigger-signal-match` (truth-matched `trigger_efficiency`); get `TriggerMCMatch` into a Musing | P0 |
-| A3 | `offline_efficiency_ntuple`: TCT's truth-matched levels, `trig_given_reco` and joint; ported from `metrics/offline.py` | P1 |
-| A4 | Paired comparison against a reference ntuple or trigger bits: gain, loss, z for efficiency; ΔR ± σ for rate; utility | P1 |
+| A3 | **Done** (fb4c69c; closure with TCT `offline.py` on a real CeM EventNtuple of 8212 events: all level, trigger and joint counts identical). `offline_efficiency_ntuple`: TCT's truth-matched levels, `trig_given_reco` and joint; ported from `metrics/offline.py` | P1 |
+| A4 | **Done** (7ea1e58, `paired_comparison_ntuple`; utility left to TCT eval-point). Paired comparison against a reference ntuple or trigger bits: gain, loss, z for efficiency; ΔR ± σ for rate; utility | P1 |
 | A5 | Reco-rerun analysis: digi → (retrigger) → reco with `fcl_overrides` → EventNtuple | P1 |
-| A6 | Resolution: tail fraction, bins in p and N(active); optional core fit | P2 |
+| A6 | **Done** (5409eb1; `tail_fraction` and `bins`). Resolution: tail fraction, bins in p and N(active); optional core fit | P2 |
 | A7 | Trigger efficiency vs truth over all MC-triggerable events, 1D and 2D | P2 |
 | A8 | Stage-of-loss | P2 |
 | A9 | Cosmic efficiency by species and direction; Offline fake/background-track rate (new in both packages) | P2–P3 |
@@ -239,7 +242,7 @@ second set of TCT sample lists.
 
 | # | Item |
 |---|---|
-| B1 | **Kit registry outside the repo.** Read more `kits.toml` files from an environment path (e.g. `MU2EBO_KITS_PATH`), with the same validation and refusal of name clashes. Today a kit means editing the repo's `kits.toml`, and one bad entry breaks every command. |
+| B1 | **Done** (`external-kits-path` ea524ef, `MU2EBO_KITS_PATH`, absolute file paths; the full suite had 3 failures, none caused by the change: test_activate fails on origin/main too, and the timing and publish tests pass when run alone). **Kit registry outside the repo.** Read more `kits.toml` files from an environment path (e.g. `MU2EBO_KITS_PATH`), with the same validation and refusal of name clashes. Today a kit means editing the repo's `kits.toml`, and one bad entry breaks every command. |
 | B2 | *(Optional)* A generic **script kit**: a native kit that runs a user command per point, with params as JSON in and metrics as JSON out, so users can plug in a script instead of an MCP server |
 | B3 | *(Optional)* Categorical knobs, if discrete choices should be searched rather than left to TCT's greedy step |
 | B4 | Check that `geom: null` works for a study whose steps all run on a non-geometry native kit |
