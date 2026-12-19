@@ -41,7 +41,12 @@ def is_point(cfg):
     return any(s.name.startswith("tt-") for s in cfg.settings)
 
 
-def fake_trigger_bits(wd, cfg, sample, paths):
+seen_jobs = []
+
+
+def fake_trigger_bits(wd, cfg, sample, paths, jobs=None):
+    if sample.role == "background":
+        seen_jobs.append((is_point(cfg), jobs))
     n = NB if sample.role == "background" else NS
     k = PASS[sample.name][is_point(cfg)]
     return {(1, 0, i): {p: (i < k if p == "apr_X" else False) for p in ["apr_X", "cpr_X"]} for i in range(n)}
@@ -131,6 +136,14 @@ def test_bkg_group_filter():
     assert filt(mk("trig", "bkg", "g00")) and filt(mk("trig", "bkg", "g01")) and not filt(mk("trig", "bkg", "g02"))
     assert filt(mk("trig", "sigA", "f007")) and filt(mk("timing", "bkg", "t00"))
     assert not filt(mk("trig", "cos", "f000"))   # cosmic samples are not used by any point metric
+
+
+def test_bkg_groups_exact_set():
+    study = make_study()
+    for n, want in ((2, ["g00", "g01"]), (None, None)):
+        seen_jobs.clear()
+        ep.compute_metrics(study, TMP, base, study.baseline.with_settings(TEMPLATE.render({"a": 3, "b": 0.5})), ["trig"], n)
+        assert sorted(seen_jobs) == [(False, want), (True, want)], seen_jobs
 
 
 def test_refusals():

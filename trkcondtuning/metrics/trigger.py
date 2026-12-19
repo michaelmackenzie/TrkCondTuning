@@ -30,13 +30,15 @@ def all_paths(exprs: Sequence[str]) -> List[str]:
     return out
 
 
-def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: Sequence[str] = ()):
+def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: Sequence[str] = (), jobs=None):
     """Concatenated arrays of the ok jobs' ana.root: dict with run, subrun, event, the extra
     branches (zeros where a job lacks one; listed in info["missing_branches"]) and trig_<p> (bool
     arrays) for each available path; plus info {n_jobs, n_failed, missing_paths, missing_branches,
     dirs, warnings}."""
     import uproot
     dirs, nfail = artlog.ok_jobs(wd, kind, config, sample, need="ana.root")
+    if jobs is not None:   # only these job names (e.g. the first N background groups)
+        dirs = [d for d in dirs if os.path.basename(d) in set(jobs)]
     info = {"n_jobs": len(dirs), "n_failed": nfail, "missing_paths": [], "dirs": dirs, "warnings": [],
             "missing_branches": []}
     names = ["run", "subrun", "event"] + list(extra)
@@ -207,9 +209,10 @@ def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
     return res
 
 
-def signal_bits(wd: str, config, sample, paths: Sequence[str]) -> Dict[Tuple[int, int, int], Dict[str, bool]]:
-    """{(run, subrun, event): {path: bool}} of the individual paths of the expressions."""
-    arrays, info = read_tree(wd, "trig", config, sample, paths)
+def signal_bits(wd: str, config, sample, paths: Sequence[str], jobs=None) -> Dict[Tuple[int, int, int], Dict[str, bool]]:
+    """{(run, subrun, event): {path: bool}} of the individual paths of the expressions
+    (jobs: only the job directories of these names)."""
+    arrays, info = read_tree(wd, "trig", config, sample, paths, jobs=jobs)
     plist = [p for p in all_paths(paths) if p not in info["missing_paths"]]
     return _bits(arrays, plist)
 

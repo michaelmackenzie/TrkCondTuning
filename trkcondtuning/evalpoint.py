@@ -218,14 +218,19 @@ def _signal_eff(study: Study, wd: str, base: Config, point: Config, samples, exp
     return sum(effs_p) / k, sum(effs_b) / k, math.sqrt(var) / k, per
 
 
-def _rate(study: Study, wd: str, base: Config, point: Config, samples):
+def _rate(study: Study, wd: str, base: Config, point: Config, samples, bkg_groups: Optional[int] = None):
     """(rate_point, rate_base, paired error, per-sample) [Hz], rate of the OR of the rate paths."""
     plist = Study.all_paths(study.get_rate_paths())
     rp = rb = var = 0.0
     per = []
     for s in samples:
-        bp = explore.trigger_bits(wd, point, s, plist)
-        bb = explore.trigger_bits(wd, base, s, plist)
+        # exactly the first bkg_groups groups for both configs (even if more are cached); all groups otherwise
+        jobs = [f"g{i:02d}" for i in range(min(bkg_groups, s.ngroups))] if bkg_groups else None
+        bp = explore.trigger_bits(wd, point, s, plist, jobs)
+        bb = explore.trigger_bits(wd, base, s, plist, jobs)
+        if set(bp) != set(bb):
+            raise EvalError(f"point and baseline background events differ in sample {s.name} "
+                            f"({len(bp)} vs {len(bb)}): incomplete jobs?")
         a = {k: any(v[p] for p in plist) for k, v in bb.items()}
         b = {k: any(v[p] for p in plist) for k, v in bp.items()}
         common, g, l = _paired(a, b)
@@ -278,7 +283,8 @@ def _offline(study: Study, wd: str, base: Config, point: Config, samples) -> Dic
     return out
 
 
-def compute_metrics(study: Study, wd: str, base: Config, point: Config, kinds: Sequence[str]):
+def compute_metrics(study: Study, wd: str, base: Config, point: Config, kinds: Sequence[str],
+                    bkg_groups: Optional[int] = None):
     """-> (metrics {name: float}, details dict) from the (cached) job outputs of base and point."""
     sig = study.samples_by_role("signal")
     bkg = study.samples_by_role("background")
@@ -289,7 +295,7 @@ def compute_metrics(study: Study, wd: str, base: Config, point: Config, kinds: S
             raise EvalError("the study needs signal and background samples for the trig metrics")
         expr = "|".join(Study.all_paths(study.objective_paths))
         eff, eff_b, sg_eff, per_s = _signal_eff(study, wd, base, point, sig, expr)
-        rate, rate_b, sg_rate, per_b = _rate(study, wd, base, point, bkg)
+        rate, rate_b, sg_rate, per_b = _rate(study, wd, base, point, bkg, bkg_groups)
         cost = study.explore.rate_cost_hz
         h_tot = sum(p["hz_per_event"] for p in per_b)
         util = eff - rate / cost
@@ -367,7 +373,7 @@ def evaluate(study: Study, wd: str, template: str, values: Dict[str, float], kin
         raise EvalError(f"jobs failed: {e}")
     if runner.dry_run:
         return {"metrics": {}, "metadata": req, "details": {"dry_run": True}}
-    metrics, details = compute_metrics(st, wd, base, point, kinds)
+    metrics, details = compute_metrics(st, wd, base, point, kinds, bkg_groups)
     meta = dict(req, baseline=base.name, rate_paths=st.get_rate_paths(), objective_paths=st.objective_paths)
     return {"metrics": metrics, "metadata": meta, "details": details}
 

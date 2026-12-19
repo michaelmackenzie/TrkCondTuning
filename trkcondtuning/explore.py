@@ -55,10 +55,11 @@ def resolution_summary(wd, config, sample, sel):
     return resolution.summary(wd, config, sample, sel)
 
 
-def trigger_bits(wd, config, sample, paths):
-    """{(run, subrun, event): {path: bool}} (signal and background samples)."""
+def trigger_bits(wd, config, sample, paths, jobs=None):
+    """{(run, subrun, event): {path: bool}} (signal and background samples); jobs: job names to read."""
     from .metrics import trigger
-    return trigger.signal_bits(wd, config, sample, paths)
+    return trigger.signal_bits(wd, config, sample, paths, jobs=jobs) if jobs is not None \
+        else trigger.signal_bits(wd, config, sample, paths)
 
 
 def timing_summary(wd, config, sample, study):
