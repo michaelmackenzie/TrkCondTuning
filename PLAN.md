@@ -4,7 +4,14 @@ Generalizes the reduced-tracker study of 2026-10 (main/trigger/reduced_tracker, 
 so that the re-tuning of the Offline reconstruction and the trigger can be repeated for any new
 detector condition (e.g. an official realistic-conditions setup) with repeatable results.
 
-## Status (last update 2026-11-06, rate trade-off)
+## Status (last update 2026-12-10)
+- **2026-12 studies (HelixML trigger work; study files studies/*_2026_12.py on branches; results under /scratch/mu2e/users/$USER/tct/<study>):**
+  tz_thresh, merge_accept_override, step1_combined, grow_s1e20, nod0_rate (plus robust, df_flags, run1a_joint_reco). All detached chains of
+  2026-12-07 finished rc 0 and were evaluated; headline numbers and open items are in
+  /exp/mu2e/app/users/mmackenz/trigger_ml/HelixML/PLAN.md, entry "2026-12-10: status sweep".
+- _(superseded by the above for current work; the 2026-11-06 status below describes v1 and the reduced-tracker study and is kept as history)_
+
+## Status (2026-11-06, rate trade-off)
 - v1 complete and run end to end on the 2026-10 reduced-tracker condition
   (`studies/reduced_tracker_2026_10.py`): 4 configurations evaluated, exploration, proposal
   evaluated; reference results in `results/reduced_tracker_2026_10/` (report.md, explore.md,
