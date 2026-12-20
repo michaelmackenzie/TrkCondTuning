@@ -6,6 +6,7 @@ Status (2026-12-20):
   `trigger-signal-match` c17a0a1 on top of it, blocked on Mu2e/ArtAnalysis#18 (open, no review yet).
 - Mu2eBO B1 is on `external-kits-path` 0598da1, rebased onto v00_19_00 (ff2c493) without conflicts.
 - B4 done: `docs/examples/tct_tz_thresh_bo.json` passes `mu2ebo check --executor local` (2026-12-20).
+- Holdout samples (T7) added to `tz_thresh_2026_12` (2026-12-20); BO pilot running in main/trigger/tz_thresh_bo.
 - PRs opened 2026-12-20: Mu2e/Mu2eBO#111 (B1), Mu2e/analysis-mcp#18 (`tct-metrics`), Mu2e/analysis-mcp#19
   (A2, stacked on #18, needs Mu2e/ArtAnalysis#18).
 
@@ -50,6 +51,10 @@ Versions surveyed:
   together: point/baseline mean-time ratio 1.029, sd 0.015 (1.4%) per pair; absolute times moved ~15%
   between sessions (0.80 vs 0.93 ms) but the ratio did not. The earlier 5% estimate came from one pair at
   1.089, a ~4 sd outlier, so a single side-by-side pair per point is enough; `cpu_ratio` noise set to 0.02.
+  **Superseded (2026-12-20, later):** in the real eval-point flow a point identical to the baseline (zero trigger
+  gains/losses) gave `cpu_ratio` 1.072. The 1.4% held for 12 jobs launched together on a busy node; a lone pair on a
+  quiet node scatters ~4-7% (CPU boost / placement, untested). `cpu_ratio` noise is now 0.05; finalists need
+  repeated timing pairs before a CPU number is quoted.
 - **PR split for analysis-mcp:** `tct-metrics` can go now; `trigger-signal-match` waits for ArtAnalysis#18
   and a Musing that contains TriggerMCMatch.
 
@@ -279,7 +284,8 @@ Toykit is the only native kit so far, so `tct-kit` would be the first production
 ## 6. Open questions
 
 - ~~Timing per point: (a) re-time the nominal with every point, or (b) re-time only the finalists?~~
-  Answered 2026-12-20: (a), one side-by-side pair per point (ratio scatter 1.4%).
+  Answered 2026-12-20: (a), one side-by-side pair per point, but its scatter is ~4-7% (not 1.4%, see the
+  pre-PR findings), so re-time the finalists with repeats as well.
 - Should `tct-kit` live in TCT, or as a separate small repo that imports TCT?
 - How many parameters (dimensions) are practical per study, given the cost of a trigger-only point
   (signal 3 × 10k events + 200k background microbunches + timing)? Measure the time per point in the

@@ -1,7 +1,7 @@
 {
  "schema": 2,
  "name": "tct_tz_thresh_bo",
- "note": "Loads with Mu2eBO v00_19_00 + MU2EBO_KITS_PATH (not yet run). the three TrigTZClusterFinder parameters of studies/tz_thresh_2026_12.py (template tz_thresh), objective = utility = eff_or - rate_or_hz / 2000 Hz on the tune samples, paired noise. The knob ranges are the template's placeholder bounds; the nominal 15 / 30 / 8 is the s2_loss default. cpu_ratio is a second objective because Mu2eBO constrains only objectives; its noise 0.02 covers the 1.4% scatter of the paired ratio (6 side-by-side repeats of tz_c1, 2026-12-20). Int knobs use fmt {:.0f} (Mu2eBO validates fmt with a float).",
+ "note": "Loads with Mu2eBO v00_19_00 + MU2EBO_KITS_PATH (not yet run). the three TrigTZClusterFinder parameters of studies/tz_thresh_2026_12.py (template tz_thresh), objective = utility = eff_or - rate_or_hz / 2000 Hz on the tune samples, paired noise. The knob ranges are the template's placeholder bounds; the nominal 15 / 30 / 8 is the s2_loss default. cpu_ratio is a second objective because Mu2eBO constrains only objectives; its noise 0.05 is the ~4-7% scatter of one side-by-side timing pair (an identical-config pair gave 1.072, 2026-12-20). Int knobs use fmt {:.0f} (Mu2eBO validates fmt with a float).",
  "knobs": [
   {"name": "cluster_thresh", "type": "int", "min": 5, "max": 30, "unit": "", "fmt": "{:.0f}"},
   {"name": "recover_window", "type": "real", "min": 10.0, "max": 100.0, "unit": "", "fmt": "{:.1f}"},
@@ -16,7 +16,7 @@
  ],
  "objectives": [
   {"name": "utility", "metric": "tct.utility", "direction": "max", "transform": "none", "noise": 0.002, "noise_rel_from": "utility_rel_err", "fmt": "{:.5f}"},
-  {"name": "cpu_ratio", "metric": "tct.cpu_ratio", "direction": "min", "transform": "none", "noise": 0.02, "fmt": "{:.3f}"}
+  {"name": "cpu_ratio", "metric": "tct.cpu_ratio", "direction": "min", "transform": "none", "noise": 0.05, "fmt": "{:.3f}"}
  ],
  "constraints": [
   {"name": "cpu_ratio", "max": 1.2, "k_sigma": 1.0}

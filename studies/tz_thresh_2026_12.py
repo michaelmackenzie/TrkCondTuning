@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import sys
 
-from trkcondtuning.study import (Condition, Config, ExploreSettings, OfflineSelection, Param, Setting,
+from trkcondtuning.study import (Condition, Config, ExploreSettings, OfflineSelection, Param, Sample, Setting,
                                  SettingTemplate, Study)
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -65,6 +65,18 @@ TZ_THRESH = SettingTemplate(
             Param("chunk_fit_thresh", "int", 2, 16, nominal=8)),
     scope="trigger", description="shared TrigTZClusterFinder clusterThresh / recoverWindow / chunkFitThresh")
 
+# Holdout samples (sample_set "holdout" of `tct eval-point` / the tct-kit): files disjoint from the tune samples,
+# to re-check a configuration chosen on the tune samples. Signal: files 6-12 of the same lists; background: names
+# 101-200 of the NoPrimary dataset (the tune samples use 1-100).
+HOLDOUT = [
+    Sample("CeM_ho", "samples/CeM_MDC2025be_v2_0_1BB_holdout.txt", role="signal", nfiles=7, nevents=2000,
+           pdg=11, pmin=75., description="CeMLeadingLogMix1BB MDC2025be_best_v2_0, holdout files 6-12"),
+    Sample("CeP_ho", "samples/CeP_MDC2025be_v2_0_1BB_holdout.txt", role="signal", nfiles=7, nevents=2000,
+           pdg=-11, pmin=70., description="CePLeadingLogMix1BB MDC2025be_best_v2_0, holdout files 6-12"),
+    Sample("NoPrimary_ho", "samples/NoPrimary_MDC2025be_v2_0_1BB_holdout.txt", role="background", nfiles=100,
+           ngroups=10, duty_factor=0.323, description="NoPrimaryMix1BB MDC2025be_best_v2_0, holdout names 101-200"),
+]
+
 STUDY = Study(
     name="tz_thresh_2026_12",
     description="Run 1A: TrigTZClusterFinder clusterThresh at trigger level on top of s2_loss, 75m70p paths",
@@ -72,5 +84,5 @@ STUDY = Study(
     trigger_paths=list(PATHS), objective_paths=OBJECTIVE, rate_paths=list(PATHS), report_paths=REPORT, cosmic_paths=COSMIC,
     trigger_candidates=[], reco_candidates=[], offline=OfflineSelection(),
     explore=ExploreSettings(rate_mode="tradeoff", rate_cost_hz=2000.), timing_events=16000,
-    templates=[TZ_THRESH],
+    templates=[TZ_THRESH], holdout_samples=HOLDOUT,
 )
