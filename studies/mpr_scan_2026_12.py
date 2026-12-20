@@ -26,6 +26,8 @@ Round 2 (added after round 1, same samples):
   pr_notc_fast               no TC gate + fast RMHF knobs (15 hits)
   pr_notc_h{10,12,13,14}_fast_aprhs   no TC gate + hit minimum n + fast + apr helix cuts
   pr_notc_apr_h{12,15}       apr filters' minNStrawHits 10 -> 12 / 15 (mpr as pr_notc): apr's own curve
+Round 3 (after round 2; matched rate with apr ~33 Hz): pr_notc_h12_fast, pr_notc_h11_fast_aprhs,
+  pr_notc_h12_aprhs, pr_notc_h10_faster_aprhs (SeedBudget 50), pr_notc_apr_h11
 apr / cpr are untouched (identical bits) except in the pr_notc_apr_h* configurations.
 
 Samples: CeM, CeP, flat e-/e+ (same as mpr_rmhf_2026_12) and two independent NoPrimary samples:
@@ -98,6 +100,11 @@ fast = Setting("rmhf_fast", scope="trigger", text=f"""\
 {P}.TrigRobustMultiHelixFinder.SeedBudget : 100
 """, description="RMHF WindowStride 10 -> 20 ns, SeedBudget 250 -> 100 (less CPU)")
 
+faster = Setting("rmhf_faster", scope="trigger", text=f"""\
+{P}.TrigRobustMultiHelixFinder.WindowStride : 20
+{P}.TrigRobustMultiHelixFinder.SeedBudget : 50
+""", description="RMHF WindowStride 10 -> 20 ns, SeedBudget 250 -> 50")
+
 thorough = Setting("rmhf_thorough", scope="trigger", text=f"""\
 {P}.TrigRobustMultiHelixFinder.NMaxTrkIter : 5
 {P}.TrigRobustMultiHelixFinder.SeedBudget : 500
@@ -137,6 +144,13 @@ REFERENCES = [
     pr_notc.with_settings(fast, name="pr_notc_fast"),
 ] + [pr_notc.with_settings(hits(n), fast, apr_hs, name=f"pr_notc_h{n}_fast_aprhs") for n in (10, 12, 13, 14)] + [
     pr_notc.with_settings(apr_hits(n), name=f"pr_notc_apr_h{n}") for n in (12, 15)
+] + [
+    # round 3 (2026-12-19, after round 2): bracket apr's rate (~33 Hz) for a matched-rate comparison
+    pr_notc.with_settings(hits(12), fast, name="pr_notc_h12_fast"),
+    pr_notc.with_settings(hits(11), fast, apr_hs, name="pr_notc_h11_fast_aprhs"),
+    pr_notc.with_settings(hits(12), apr_hs, name="pr_notc_h12_aprhs"),
+    pr_notc.with_settings(hits(10), faster, apr_hs, name="pr_notc_h10_faster_aprhs"),
+    pr_notc.with_settings(apr_hits(11), name="pr_notc_apr_h11"),
 ]
 
 # ----------------------------------------------------------------- samples (Run 1A, MDC2025be_best_v2_0)
