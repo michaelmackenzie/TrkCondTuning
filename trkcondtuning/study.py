@@ -494,6 +494,11 @@ class Study:
     timing_events : background events for the CPU timing job
     templates     : parametric settings (SettingTemplate) for `tct eval-point` / the tct-kit server
     holdout_samples : samples for sample_set "holdout" (disjoint inputs, distinct sample names)
+    truth_match   : trigger jobs also run the TriggerMCMatch analyzer (ArtAnalysis TriggerDiag; the
+                    build must have it), and signal efficiencies count a path only when the object
+                    that fired it comes from the primary (see metrics/trigger.py); background
+                    rates are unchanged. Changes the trigger job fcl, so jobs are not shared with
+                    unmatched runs.
     """
     name: str
     nominal: Config
@@ -513,6 +518,7 @@ class Study:
     description: str = ""
     templates: List[SettingTemplate] = field(default_factory=list)
     holdout_samples: List[Sample] = field(default_factory=list)
+    truth_match: bool = False
 
     def __post_init__(self):
         bad = [p for p in self.trigger_paths if p.startswith(("tpr_", "mpr_"))]
@@ -612,6 +618,8 @@ class Study:
             out["templates"] = [dataclasses.asdict(t) for t in self.templates]
         if self.holdout_samples:
             out["holdout_samples"] = [smp(s) for s in self.holdout_samples]
+        if self.truth_match:   # only when set: study.json of unmatched studies is unchanged
+            out["truth_match"] = True
         return out
 
 

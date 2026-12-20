@@ -142,10 +142,29 @@ physics.analyzers.aprAna : {{
   # efficiency denominator
   SelectEvents   : [ TriggerablePath ]
 }}
-physics.AnaPath : [ aprAna ]
+physics.AnaPath : [ aprAna{', ' + MATCH_LABEL if study.truth_match else ''} ]
 physics.end_paths : [ AnaPath ]
 end_paths : [ AnaPath ]
 services.TFileService : {{ fileName : "ana.root" }}
+""" + (_match_block(study, sdmc) if study.truth_match else "")
+
+
+MATCH_LABEL = "trigMCMatch"   # tree trigMCMatch/events in ana.root (metrics/trigger.py MATCH_TREE)
+
+
+def _match_block(study: Study, sdmc: str) -> str:
+    """TriggerMCMatch (ArtAnalysis TriggerDiag): per path, how much of the object that fired it
+    came from the primary; same events as aprAna (SelectEvents TriggerablePath)."""
+    return f"""
+# end-path analyzer: truth matching of the objects that fired the paths (Study.truth_match)
+physics.analyzers.{MATCH_LABEL} : {{
+  module_type        : TriggerMCMatch
+  primaryParticleTag : "{RETRIGGER_STRAWDIGIMC_TAG}"
+  strawDigiMCTag     : "{sdmc}"
+  caloShowerSimTag   : "{RETRIGGER_STRAWDIGIMC_TAG}"
+  triggerPaths       : {_quote_list(study.trigger_paths)}
+  SelectEvents       : [ TriggerablePath ]
+}}
 """
 
 

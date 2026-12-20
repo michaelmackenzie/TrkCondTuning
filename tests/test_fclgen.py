@@ -100,6 +100,20 @@ def test_retrigger_mode():
     jobs._check_redigi(rt)   # redigi_ok=False must not block retrigger jobs
 
 
+
+def test_truth_match():
+    import dataclasses
+    t = fclgen.trig_fcl(study, nom, sig, TMP)
+    assert "TriggerMCMatch" not in t and "physics.AnaPath : [ aprAna ]" in t
+    st = dataclasses.replace(study, truth_match=True)
+    t = fclgen.trig_fcl(st, nom, sig, TMP)
+    assert "physics.AnaPath : [ aprAna, trigMCMatch ]" in t
+    assert "module_type        : TriggerMCMatch" in t and 'primaryParticleTag : "compressDigiMCs"' in t
+    assert 'strawDigiMCTag     : "makeSD"' in t       # redigitized condition: this job's StrawDigiMCs
+    for mode in ("stage", "timing"):
+        assert "TriggerMCMatch" not in fclgen.trig_fcl(st, nom, sig if mode == "stage" else bkg, TMP, mode)
+
+
 def test_reco_base_and_branches():
     base = Setting("jointreco", text="physics.producers.X.y : 1", scope="reco",
                    reco_base="Production/JobConfig/recoMC/OnSpillJointMergedDe.fcl",

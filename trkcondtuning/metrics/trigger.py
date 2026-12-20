@@ -2,6 +2,13 @@
 Trigger metrics from the per-event bits of the trigger jobs (AprHelixTruthAna tree
 aprAna/helices in ana.root: one entry per processed event, branches run/subrun/event and
 trig_<path>). A path expression 'a|b' is the OR of the paths a and b.
+
+Truth matching (Study.truth_match): the jobs also write the TriggerMCMatch tree trigMCMatch/events.
+Signal efficiencies (signal, signal_bits) then use the matched bit of each path: the path fired and
+the object that fired it is the primary's. Same rule and defaults as analysis-mcp
+trigger_efficiency (signal_fired): a track (KalSeed / HelixSeed / CosmicTrackSeed) with at least
+MATCH_MIN_HIT_FRACTION of its straw hits from the primary or its descendants, or a calo cluster with
+at least MATCH_MIN_CALO_FRACTION of its energy from them. Background rates use the raw bits.
 """
 from __future__ import annotations
 
@@ -14,6 +21,11 @@ import numpy as np
 from . import artlog
 
 TREE = "aprAna/helices"
+MATCH_TREE = "trigMCMatch/events"
+MATCH_MIN_HIT_FRACTION = 0.5
+MATCH_MIN_CALO_FRACTION = 0.5
+TRACK_TYPES = (1, 2, 3)   # TriggerMCMatch obj_<path>: KalSeed, HelixSeed, CosmicTrackSeed
+CALO_TYPE = 4             # CaloCluster
 UL_EVENTS = 3.0  # 95% CL upper limit on the number of events when none pass
 
 
@@ -30,11 +42,39 @@ def all_paths(exprs: Sequence[str]) -> List[str]:
     return out
 
 
-def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: Sequence[str] = (), jobs=None):
+def _matched_bits(f, plist: Sequence[str]) -> Dict[Tuple[int, int, int], Dict[str, bool]]:
+    """{(run, subrun, event): {path: fired on the primary}} from one file's TriggerMCMatch tree."""
+    t = f[MATCH_TREE]
+    keys = set(t.keys())
+    want = ["run", "subrun", "event"]
+    for p in plist:
+        want += [f"{b}_{p}" for b in ("trig", "obj", "nhit", "nfam", "ecl", "efam") if f"{b}_{p}" in keys]
+    a = t.arrays(want, library="np")
+    if not isinstance(a, dict):
+        a = {k: a[k] for k in a.dtype.names}
+    out_cols = {}
+    for p in plist:
+        if f"obj_{p}" not in a:
+            continue
+        nhit, ecl = a[f"nhit_{p}"].astype(float), a[f"ecl_{p}"].astype(float)
+        track = (np.isin(a[f"obj_{p}"], TRACK_TYPES) & (nhit > 0)
+                 & (a[f"nfam_{p}"] / np.where(nhit > 0, nhit, 1.0) >= MATCH_MIN_HIT_FRACTION))
+        calo = ((a[f"obj_{p}"] == CALO_TYPE) & (ecl > 0)
+                & (a[f"efam_{p}"] / np.where(ecl > 0, ecl, 1.0) >= MATCH_MIN_CALO_FRACTION))
+        out_cols[p] = (a[f"trig_{p}"].astype(bool) & (track | calo)).tolist()
+    keys3 = zip(*(a[k].astype(np.int64).tolist() for k in ("run", "subrun", "event")))
+    return {k: {p: c[i] for p, c in out_cols.items()} for i, k in enumerate(keys3)}
+
+
+def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: Sequence[str] = (), jobs=None,
+              match: bool = False):
     """Concatenated arrays of the ok jobs' ana.root: dict with run, subrun, event, the extra
     branches (zeros where a job lacks one; listed in info["missing_branches"]) and trig_<p> (bool
     arrays) for each available path; plus info {n_jobs, n_failed, missing_paths, missing_branches,
-    dirs, warnings}."""
+    dirs, warnings}.
+    match: replace trig_<p> by the truth-matched bit (TriggerMCMatch tree; every job must have it)
+    and keep the raw bit as raw_<p>; "auto": do so if the first job has the tree (then all must).
+    info["matched"] says whether this was done."""
     import uproot
     dirs, nfail = artlog.ok_jobs(wd, kind, config, sample, need="ana.root")
     if jobs is not None:   # only these job names (e.g. the first N background groups)
@@ -45,6 +85,7 @@ def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: S
     cols: Dict[str, list] = {}
     plist = all_paths(paths)
     avail = set(plist)
+    use = None if match == "auto" else bool(match)
     for d in dirs:
         with uproot.open(os.path.join(d, "ana.root")) as f:
             if TREE not in f:
@@ -65,6 +106,22 @@ def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: S
             if not isinstance(a, dict):   # uproot returns a structured array for simple flat trees
                 a = {k: a[k] for k in a.dtype.names}
             n = len(a["run"])
+            if use is None:
+                use = MATCH_TREE in f
+            if use:
+                if MATCH_TREE not in f:
+                    raise ValueError(f"{d}: no tree {MATCH_TREE} (truth_match needs TriggerMCMatch in the build "
+                                     "and in the job fcl; rerun the trigger jobs)")
+                mb = _matched_bits(f, plist)
+                ev = list(zip(*(a[k].astype(np.int64).tolist() for k in ("run", "subrun", "event"))))
+                missing = sum(1 for e in ev if e not in mb)
+                if missing:
+                    raise ValueError(f"{d}: {missing} of {n} events not in {MATCH_TREE}")
+                for p in plist:   # zeros for a path this job lacks, so the columns stay aligned
+                    cols.setdefault(f"raw_{p}", []).append(a[f"trig_{p}"].astype(bool) if p in have
+                                                           else np.zeros(n, bool))
+                    if p in have:
+                        a[f"trig_{p}"] = np.array([mb[e].get(p, False) for e in ev], bool)
             for k in names + [f"trig_{p}" for p in plist]:
                 cols.setdefault(k, []).append(a[k] if k in a else np.zeros(n, dtype=float) if k in names else np.zeros(n, bool))
     out = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in cols.items()}
@@ -73,6 +130,7 @@ def read_tree(wd: str, kind: str, config, sample, paths: Sequence[str], extra: S
     for p in plist:
         out[f"trig_{p}"] = out.get(f"trig_{p}", np.zeros(len(out["run"]), bool)).astype(bool)
     info["available"] = [p for p in plist if p in avail and p not in info["missing_paths"]]
+    info["matched"] = bool(use)
     return out, info
 
 
@@ -183,7 +241,8 @@ def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
     bins = getattr(sample, "bins", None) or ()
     bins2d = getattr(sample, "bins2d", None) or ()
     extra = [v for v, _ in bins] + [v for xv, _, yv, _ in bins2d for v in (xv, yv)]
-    arrays, info = read_tree(wd, "trig", config, sample, paths, extra=list(dict.fromkeys(extra)))
+    arrays, info = read_tree(wd, "trig", config, sample, paths, extra=list(dict.fromkeys(extra)),
+                             match=_auto_match(sample))
     n = len(arrays["run"])
     res = {"events": n, "n_jobs": info["n_jobs"], "n_failed": info["n_failed"],
            "missing_paths": [p for p in info["missing_paths"]], "pass": {}, "eff": {}}
@@ -194,7 +253,15 @@ def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
         k = int(eval_expr(arrays, e).sum())
         res["pass"][e] = k
         res["eff"][e] = [k / n if n else float("nan"), _binom(k, n)]
-    res.update(_crosscheck(wd, config, sample, info["dirs"], arrays, paths, n, warns, "signal"))
+    raw = arrays
+    if info["matched"]:   # the matched efficiency above; the raw one alongside; TrigReport check on raw bits
+        raw = dict(arrays, **{f"trig_{p}": arrays[f"raw_{p}"] for p in all_paths(paths) if f"raw_{p}" in arrays})
+        res["matched"] = True
+        res["eff_unmatched"] = {}
+        for e in res["eff"]:
+            k = int(eval_expr(raw, e).sum())
+            res["eff_unmatched"][e] = [k / n if n else float("nan"), _binom(k, n)]
+    res.update(_crosscheck(wd, config, sample, info["dirs"], raw, paths, n, warns, "signal"))
     if bins:
         for v in info["missing_branches"]:
             warns.append(f"bin variable {v}: no such branch in {TREE} of (some) jobs; binned efficiency skipped")
@@ -212,9 +279,14 @@ def signal(wd: str, config, sample, paths: Sequence[str]) -> dict:
 def signal_bits(wd: str, config, sample, paths: Sequence[str], jobs=None) -> Dict[Tuple[int, int, int], Dict[str, bool]]:
     """{(run, subrun, event): {path: bool}} of the individual paths of the expressions
     (jobs: only the job directories of these names)."""
-    arrays, info = read_tree(wd, "trig", config, sample, paths, jobs=jobs)
+    arrays, info = read_tree(wd, "trig", config, sample, paths, jobs=jobs, match=_auto_match(sample))
     plist = [p for p in all_paths(paths) if p not in info["missing_paths"]]
     return _bits(arrays, plist)
+
+
+def _auto_match(sample) -> object:
+    """Signal samples use the truth-matched bits when their jobs wrote the TriggerMCMatch tree."""
+    return "auto" if getattr(sample, "role", None) == "signal" else False
 
 
 def _bits(arrays, plist):

@@ -114,6 +114,60 @@ def test_trigger_signal_background():
     shutil.rmtree(wd)
 
 
+def _add_match_tree(path, matched_fraction_of):
+    """Rewrite an ana.root with a synthetic trigMCMatch/events tree: for each path, its fired events
+    alternate between a primary track (nfam = nhit) and a pileup track (nfam = nhit / 4)."""
+    import numpy as np
+    import uproot
+    from trkcondtuning.metrics import trigger
+    with uproot.open(path) as f:
+        t = f[trigger.TREE]
+        apr = t.arrays([k for k in t.keys() if k in ("run", "subrun", "event") or k.startswith("trig_")],
+                       library="np")
+    match = {k: apr[k].astype(np.int32) for k in ("run", "subrun", "event")}
+    for p in matched_fraction_of:
+        fired = apr[f"trig_{p}"].astype(bool)
+        alt = np.cumsum(fired) % 2 == 1          # every other fired event is the primary's
+        match[f"trig_{p}"] = fired
+        match[f"obj_{p}"] = np.where(fired, 1, 0).astype(np.int32)
+        match[f"nhit_{p}"] = np.where(fired, 20, -1).astype(np.int32)
+        match[f"nfam_{p}"] = np.where(fired & alt, 20, np.where(fired, 5, 0)).astype(np.int32)
+        match[f"ecl_{p}"] = np.full(len(fired), -1.0, np.float32)
+        match[f"efam_{p}"] = np.full(len(fired), -1.0, np.float32)
+    with uproot.recreate(path) as f:
+        f[trigger.TREE] = apr
+        f[trigger.MATCH_TREE] = match
+
+
+def test_trigger_truth_match():
+    from trkcondtuning.metrics import trigger
+    from trkcondtuning.study import Sample
+    wd = make_wd(offline=False)
+    paths = ["cpr_TrkDe_75m70p", "apr_TrkDe_75m70p_D0200"]
+    _add_match_tree(os.path.join(wd, "jobs", "trig", "nominal", "CeM", "f000", "ana.root"), paths)
+    _add_match_tree(os.path.join(wd, "jobs", "trig", "nominal", "NoPrimary", "f000", "ana.root"), paths)
+    s = Sample("CeM", "x")
+    r = trigger.signal(wd, "nominal", s, PATHS)
+    # 64 / 76 fired: the odd-numbered fired events (32 / 38) are matched
+    assert r["matched"] and r["pass"]["cpr_TrkDe_75m70p"] == 32 and r["pass"]["apr_TrkDe_75m70p_D0200"] == 38, r["pass"]
+    assert r["eff_unmatched"]["cpr_TrkDe_75m70p"][0] == 0.64
+    assert not r["warnings"], r["warnings"]            # the TrigReport cross-check uses the raw bits
+    bits = trigger.signal_bits(wd, "nominal", s, PATHS)
+    assert sum(v["cpr_TrkDe_75m70p"] for v in bits.values()) == 32
+    # background: always the raw bits, match tree or not
+    b = Sample("NoPrimary", "x", role="background", duty_factor=0.323, microbunch_ns=1695.)
+    assert trigger.background(wd, "nominal", b, PATHS)["pass"]["cpr_TrkDe_75m70p"] == 64
+    # mixed jobs (one with the match tree, one without) are refused
+    job(wd, "trig", "reduced", "CeM", "f002", files=[("trig/ana.root", "ana.root")])
+    _add_match_tree(os.path.join(wd, "jobs", "trig", "reduced", "CeM", "f000", "ana.root"), paths)
+    try:
+        trigger.signal(wd, "reduced", s, PATHS)
+        raise AssertionError("mixed matched / unmatched jobs must be refused")
+    except ValueError as e:
+        assert trigger.MATCH_TREE in str(e)
+    shutil.rmtree(wd)
+
+
 def test_paired():
     from trkcondtuning.metrics import paired
     a = {(1, 1, i): {"p": i < 6, "q": False} for i in range(10)}
