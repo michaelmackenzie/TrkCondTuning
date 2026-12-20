@@ -17,7 +17,9 @@ The metrics are flat floats, paired against the baseline on the same events:
       utility = eff_or - rate_or_hz / rate_cost_hz  (study.explore.rate_cost_hz);
       the efficiency and rate errors come from different samples, so they add in quadrature
   cpu_mean_ms, cpu_ratio, cpu_mean_ms_baseline   (kinds with timing)
-      mean CPU per event of the studied paths' modules; ratio to the baseline
+      mean CPU per event of the studied paths' modules; ratio to the baseline. The baseline is
+      re-timed with every point, side by side (job dirs <config>.t<handle>), so the two timings
+      always come from the same node load; a cached baseline timing is never reused.
   offline_quality_eff, offline_quality_eff_rel_err, offline_reco_eff, sigma68, tail_frac,
   sigma68_baseline   (kinds with offline)
 
@@ -283,8 +285,16 @@ def _offline(study: Study, wd: str, base: Config, point: Config, samples) -> Dic
     return out
 
 
+def timing_pair(base: Config, point: Config, handle: str) -> Tuple[Config, Config]:
+    """The (baseline, point) configs of a point's timing jobs: the same configs under the names
+    <name>.t<handle>, so each point gets its own baseline timing, run side by side with the point's
+    (CPU times taken at different node loads are not comparable)."""
+    return (dataclasses.replace(base, name=f"{base.name}.t{handle}"),
+            dataclasses.replace(point, name=f"{point.name}.t{handle}"))
+
+
 def compute_metrics(study: Study, wd: str, base: Config, point: Config, kinds: Sequence[str],
-                    bkg_groups: Optional[int] = None):
+                    bkg_groups: Optional[int] = None, handle: Optional[str] = None):
     """-> (metrics {name: float}, details dict) from the (cached) job outputs of base and point."""
     sig = study.samples_by_role("signal")
     bkg = study.samples_by_role("background")
@@ -308,8 +318,11 @@ def compute_metrics(study: Study, wd: str, base: Config, point: Config, kinds: S
     if "timing" in kinds:
         if not bkg:
             raise EvalError("the study needs a background sample for timing")
-        tp = explore.timing_summary(wd, point, bkg[0], study)
-        tb = explore.timing_summary(wd, base, bkg[0], study)
+        if handle is None:
+            raise EvalError("timing metrics need the point's handle (its own baseline timing)")
+        tbase, tpoint = timing_pair(base, point, handle)
+        tp = explore.timing_summary(wd, tpoint, bkg[0], study)
+        tb = explore.timing_summary(wd, tbase, bkg[0], study)
         if not tp.get("mean_ms") or not tb.get("mean_ms"):
             raise EvalError(f"no timing result for {point.name} / {base.name} ({tp.get('note') or tb.get('note')})")
         m.update({"cpu_mean_ms": float(tp["mean_ms"]), "cpu_mean_ms_baseline": float(tb["mean_ms"]),
@@ -333,7 +346,7 @@ def run_jobs(study, configs, kinds, wd, runner, samples, job_filter=None):
 
 
 def run_point_jobs(study: Study, base: Config, point: Config, kinds: Sequence[str], wd: str, runner,
-                   bkg_groups: Optional[int]) -> None:
+                   bkg_groups: Optional[int], handle: Optional[str] = None) -> None:
     """The jobs of the point and the baseline: trig + offline in one submission (each cached by key),
     then the timing jobs of both together (the CPU comparison runs side by side, after the others)."""
     bkg_names = {s.name for s in study.samples_by_role("background")}
@@ -353,7 +366,9 @@ def run_point_jobs(study: Study, base: Config, point: Config, kinds: Sequence[st
         bk = study.samples_by_role("background")
         if not bk:
             raise EvalError("the study has no background sample for timing")
-        run_jobs(study, [base, point], ["timing"], wd, runner, [bk[0].name], None)
+        if handle is None:
+            raise EvalError("timing jobs need the point's handle (its own baseline timing)")
+        run_jobs(study, list(timing_pair(base, point, handle)), ["timing"], wd, runner, [bk[0].name], None)
 
 
 # --------------------------------------------------------------------------- evaluation
@@ -368,12 +383,12 @@ def evaluate(study: Study, wd: str, template: str, values: Dict[str, float], kin
     base = st.baseline
     log(f"point {req['handle']}: {point.name}  kinds {','.join(kinds)}  sample_set {sample_set}  bkg_groups {bkg_groups}")
     try:
-        run_point_jobs(st, base, point, kinds, wd, runner, bkg_groups)
+        run_point_jobs(st, base, point, kinds, wd, runner, bkg_groups, req["handle"])
     except RuntimeError as e:
         raise EvalError(f"jobs failed: {e}")
     if runner.dry_run:
         return {"metrics": {}, "metadata": req, "details": {"dry_run": True}}
-    metrics, details = compute_metrics(st, wd, base, point, kinds, bkg_groups)
+    metrics, details = compute_metrics(st, wd, base, point, kinds, bkg_groups, req["handle"])
     meta = dict(req, baseline=base.name, rate_paths=st.get_rate_paths(), objective_paths=st.objective_paths)
     return {"metrics": metrics, "metadata": meta, "details": details}
 

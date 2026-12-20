@@ -103,6 +103,9 @@ def test_metrics():
     # jobs: trig+offline together (baseline first), timing after, all through jobs.run
     assert calls[-2][:2] == (["base", res["metadata"]["config"]], ["trig", "offline"]) and calls[-1][1] == ["timing"]
     assert calls[-1][2] == ["bkg"]
+    # timing: the baseline is re-timed with every point, under per-point job-dir names
+    h = res["metadata"]["handle"]
+    assert calls[-1][0] == [f"base.t{h}", f"{res['metadata']['config']}.t{h}"]
 
 
 def test_cache_state_and_handle():
