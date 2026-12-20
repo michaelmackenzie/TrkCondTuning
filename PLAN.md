@@ -315,7 +315,7 @@ def report(study, wd, configs) -> str      # results/report.md + summary.json
   utility errors in quadrature). `--submit` = detached process (new session) with state in
   <wd>/evalpoints/<handle>/; Runner: no job starts after _kill_all (cancel), jobs.run(job_filter=).
   Dry run of the tz_thresh point against a scratch workdir: 32 trig + 2 timing jobs (--bkg-groups 2). (T6)
-  kit_server.py / bin/tct-kit / docs/tct_kit.md / docs/examples/{tct_kits.toml,tz_thresh_bo.json}: submit/status/
+  kit_server.py / bin/tct-kit / docs/tct_kit.md / docs/examples/{tct_kits.toml,tct_tz_thresh_bo.json}: submit/status/
   results/check/describe/cancel; handle = name (contract requirement), registry in $TCT_KIT_STATE_DIR/names.
   Needs an interpreter with `mcp` (pyenv ana 2.8.0); tests/test_kit_server.py drives the store with faked jobs
   and, under ana 2.8.0, an MCP stdio round trip. No real jobs were run. Open: timing is only comparable when

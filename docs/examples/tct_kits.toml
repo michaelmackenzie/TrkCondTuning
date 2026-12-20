@@ -5,11 +5,13 @@
 #   export TCT_MUSEWORK=/abs/path/to/muse/work/area            # the software build of the study (as for `tct run`)
 #   export TCT_WORKDIR=/exp/mu2e/data/users/$USER/tct          # work directories <TCT_WORKDIR>/<study>
 # The kit is declared exactly like Mu2eBO's [toykit]; the knobs (template parameters) are NOT listed here: they
-# are the step's `params` in the study JSON (see tz_thresh_bo.json).
+# are the step's `params` in the study JSON (see tct_tz_thresh_bo.json).
 [tct]
 command = ["${TCT_KIT_PYTHON}", "${TCT_ROOT}/trkcondtuning/kit_server.py"]
-# the MCP SDK passes only a few variables to the child: the ones TCT needs to find its build and work directories
-env_passthrough = ["TCT_MUSEWORK", "TCT_WORKDIR", "TCT_KIT_STATE_DIR", "TCT_KIT_STUDIES"]
+# the MCP SDK passes only a few variables to the child: the ones TCT needs to find its build and work directories.
+# Mu2eBO refuses to start the kit if a listed variable is unset, so the optional TCT_KIT_STATE_DIR and
+# TCT_KIT_STUDIES are left out; add them here when you set them.
+env_passthrough = ["TCT_MUSEWORK", "TCT_WORKDIR"]
 set = { OPENBLAS_NUM_THREADS = "1", OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1" }
 study_keys = { tct_study = "string" }
 fixed_keys = { template = "string", sample_set = "string", kinds = "string", bkg_groups = "positive_int", cores = "positive_int", tct_workdir = "path" }

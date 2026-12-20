@@ -47,13 +47,26 @@ kept anyway).
 ## Registering the kit with Mu2eBO
 
 `docs/examples/tct_kits.toml` is the entry (validated with Mu2eBO's `load_external_kit_configs`);
-`docs/examples/tz_thresh_bo.json` is a study sketch (check the keys against Mu2eBO's `mode_specs/README.md`).
+`docs/examples/tct_tz_thresh_bo.json` is a study that passes `mu2ebo check --executor local` with Mu2eBO
+v00_19_00 plus the `MU2EBO_KITS_PATH` change (2026-12-20; not yet run as a campaign).
 
 ```bash
 source /cvmfs/mu2e.opensciencegrid.org/setupmu2e-art.sh; pyenv ana 2.8.0   # has mcp 2 + numpy/uproot
 export TCT_KIT_PYTHON=$(pyenv which python3) TCT_ROOT=<this repo> TCT_MUSEWORK=<muse work area of the study>
+export TCT_WORKDIR=<base of the TCT work directories>
 export MU2EBO_KITS_PATH=$TCT_ROOT/docs/examples/tct_kits.toml
+cd <Mu2eBO checkout>; source activate.sh
+bin/mu2ebo check $TCT_ROOT/docs/examples/tct_tz_thresh_bo.json --executor local
 ```
+
+Mu2eBO study rules that the TCT example had to follow:
+- the study `name` must equal the file name (hence `tct_tz_thresh_bo.json`);
+- int knobs need a float format (`"{:.0f}"`, not `"{:d}"`), and their values reach the kit as floats (`17.0`):
+  `study.Param.check` turns an integral float into an int;
+- a constraint must name an objective (at most one), so `cpu_ratio` is a second objective (`min`, constraint
+  `max` 1.2) rather than an extra metric;
+- every variable in `env_passthrough` must be set, or the kit is not started: list only the ones you set;
+- the kit runs only with `--executor local`.
 
 - **Interpreter**: serving needs the `mcp` package (`mcp.server.mcpserver`, mcp >= 2; mcp 1.x FastMCP is a
   fallback). rootana 2.5.0 has no `mcp`; ana 2.8.0 does (ana 2.7.0 has mcp 1.x). The TCT core and `KitStore`

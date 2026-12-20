@@ -1,11 +1,13 @@
 # Plan: TCT metrics in analysis-mcp, and TCT as a Mu2eBO kit
 
-Status (2026-12-19), all local branches, nothing pushed:
-- TCT T4-T6 are on `bo-kit`.
-- analysis-mcp A1, A3, A4 and A6 are on `tct-metrics` (from v01_08_00).
-- Mu2eBO B1 is on `external-kits-path` (from v00_18_00).
+Status (2026-12-20):
+- TCT T4-T6, T8 are on `main` (pushed 9a693ad).
+- analysis-mcp A1, A3, A4 and A6 are on `tct-metrics` (from v01_08_00, still the tip of origin/main); A2 is
+  `trigger-signal-match` c17a0a1 on top of it, blocked on Mu2e/ArtAnalysis#18 (open, no review yet).
+- Mu2eBO B1 is on `external-kits-path` 0598da1, rebased onto v00_19_00 (ff2c493) without conflicts.
+- B4 done: `docs/examples/tct_tz_thresh_bo.json` passes `mu2ebo check --executor local` (2026-12-20).
 
-## Summary and takeaways (last update 2026-12-19)
+## Summary and takeaways (last update 2026-12-20)
 
 - **Split the work three ways.**
   - analysis-mcp holds the metric definitions.
@@ -36,6 +38,18 @@ Versions surveyed:
 | surrokit | v01_03_00 (5ca4ef4) |
 | prodtools | v03_07_00 (d85d9b3) |
 | TCT | `main`, plus the `pr-builds` branch |
+
+### Pre-PR findings (2026-12-20)
+
+- **Study rules met by the TCT example** (listed in `docs/tct_kit.md`): name = file name; int knobs need
+  fmt `{:.0f}` and arrive as floats; a constraint must name an objective (at most one), so `cpu_ratio` became
+  a second objective; every `env_passthrough` variable must be set; the kit is local-executor only.
+- **Timing noise is small when paired side by side.** 6 repeats of (baseline, tz_c1) timing pairs, launched
+  together: point/baseline mean-time ratio 1.029, sd 0.015 (1.4%) per pair; absolute times moved ~15%
+  between sessions (0.80 vs 0.93 ms) but the ratio did not. The earlier 5% estimate came from one pair at
+  1.089, a ~4 sd outlier, so a single side-by-side pair per point is enough; `cpu_ratio` noise set to 0.02.
+- **PR split for analysis-mcp:** `tct-metrics` can go now; `trigger-signal-match` waits for ArtAnalysis#18
+  and a Musing that contains TriggerMCMatch.
 
 ## 1. Current state
 
@@ -245,7 +259,7 @@ second set of TCT sample lists.
 | B1 | **Done** (`external-kits-path` ea524ef, `MU2EBO_KITS_PATH`, absolute file paths; the full suite had 3 failures, none caused by the change: test_activate fails on origin/main too, and the timing and publish tests pass when run alone). **Kit registry outside the repo.** Read more `kits.toml` files from an environment path (e.g. `MU2EBO_KITS_PATH`), with the same validation and refusal of name clashes. Today a kit means editing the repo's `kits.toml`, and one bad entry breaks every command. |
 | B2 | *(Optional)* A generic **script kit**: a native kit that runs a user command per point, with params as JSON in and metrics as JSON out, so users can plug in a script instead of an MCP server |
 | B3 | *(Optional)* Categorical knobs, if discrete choices should be searched rather than left to TCT's greedy step |
-| B4 | Check that `geom: null` works for a study whose steps all run on a non-geometry native kit |
+| B4 | **Done** (2026-12-20, the TCT example passes `mu2ebo check`). Check that `geom: null` works for a study whose steps all run on a non-geometry native kit |
 
 Toykit is the only native kit so far, so `tct-kit` would be the first production user of the route.
 
@@ -262,7 +276,8 @@ Toykit is the only native kit so far, so `tct-kit` would be the first production
 
 ## 6. Open questions
 
-- Timing per point: (a) re-time the nominal with every point, or (b) re-time only the finalists?
+- ~~Timing per point: (a) re-time the nominal with every point, or (b) re-time only the finalists?~~
+  Answered 2026-12-20: (a), one side-by-side pair per point (ratio scatter 1.4%).
 - Should `tct-kit` live in TCT, or as a separate small repo that imports TCT?
 - How many parameters (dimensions) are practical per study, given the cost of a trigger-only point
   (signal 3 × 10k events + 200k background microbunches + timing)? Measure the time per point in the

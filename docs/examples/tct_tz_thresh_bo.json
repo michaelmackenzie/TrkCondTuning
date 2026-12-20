@@ -1,0 +1,31 @@
+{
+ "schema": 2,
+ "name": "tct_tz_thresh_bo",
+ "note": "Loads with Mu2eBO v00_19_00 + MU2EBO_KITS_PATH (not yet run). the three TrigTZClusterFinder parameters of studies/tz_thresh_2026_12.py (template tz_thresh), objective = utility = eff_or - rate_or_hz / 2000 Hz on the tune samples, paired noise. The knob ranges are the template's placeholder bounds; the nominal 15 / 30 / 8 is the s2_loss default. cpu_ratio is a second objective because Mu2eBO constrains only objectives; its noise 0.02 covers the 1.4% scatter of the paired ratio (6 side-by-side repeats of tz_c1, 2026-12-20). Int knobs use fmt {:.0f} (Mu2eBO validates fmt with a float).",
+ "knobs": [
+  {"name": "cluster_thresh", "type": "int", "min": 5, "max": 30, "unit": "", "fmt": "{:.0f}"},
+  {"name": "recover_window", "type": "real", "min": 10.0, "max": 100.0, "unit": "", "fmt": "{:.1f}"},
+  {"name": "chunk_fit_thresh", "type": "int", "min": 2, "max": 16, "unit": "", "fmt": "{:.0f}"}
+ ],
+ "derive": {"consts": {}, "exprs": {}, "profiles": {}},
+ "geom": null,
+ "kits": {"tct": {"tct_study": "tz_thresh_2026_12"}},
+ "preflight": null,
+ "evaluate": [
+  {"step": "tct", "kit": "tct", "entry": null, "files": [], "files_from": [], "params": {"cluster_thresh": "cluster_thresh", "recover_window": "recover_window", "chunk_fit_thresh": "chunk_fit_thresh"}, "params_from": {}, "fixed": {"template": "tz_thresh", "sample_set": "tune", "kinds": "trig,timing", "bkg_groups": 4, "cores": 8}}
+ ],
+ "objectives": [
+  {"name": "utility", "metric": "tct.utility", "direction": "max", "transform": "none", "noise": 0.002, "noise_rel_from": "utility_rel_err", "fmt": "{:.5f}"},
+  {"name": "cpu_ratio", "metric": "tct.cpu_ratio", "direction": "min", "transform": "none", "noise": 0.02, "fmt": "{:.3f}"}
+ ],
+ "constraints": [
+  {"name": "cpu_ratio", "max": 1.2, "k_sigma": 1.0}
+ ],
+ "extra_metrics": [
+  {"name": "utility_rel_err", "metric": "tct.utility_rel_err", "fmt": "{:.4f}"},
+  {"name": "eff_or", "metric": "tct.eff_or", "fmt": "{:.4f}"},
+  {"name": "rate_or_hz", "metric": "tct.rate_or_hz", "fmt": "{:.1f}"}
+ ],
+ "extra_columns": [],
+ "leaderboard": {"file": "leaderboards/leaderboard_tct_tz_thresh_bo.tsv"}
+}
