@@ -17,9 +17,9 @@ detector condition (e.g. an official realistic-conditions setup) with repeatable
   (`tests/test_backcompat.py`).
 - 2026-12-17: first use, `studies/mpr_rmhf_2026_12.py` (RobustMultiHelixFinder rewrite, Mu2e/Offline#2242 +
   mu2e-trig-config#213, vs main CI build): 136 trig + 4 timing jobs in 21 min, apr/cpr bits identical event by
-  event between the builds (pairing check). Results in `results/mpr_rmhf_2026_12/`, notes in
-  main/trigger/mpr_rmhf/notes.org. HelixML-era features still NOT in TCT: truth-matched trigger bits
-  (TriggerMCMatch), equal-rate (matched background) comparison; report clutters trig-only studies with
+  event between the builds (pairing check). Results and notes in the study area
+  main/trigger/mpr_rmhf/ (results/, notes.org); study results are not kept in this repo. HelixML-era features still NOT in TCT: truth-matched trigger bits
+  (TriggerMCMatch; added 2026-12-20 as Study.truth_match), equal-rate (matched background) comparison; report clutters trig-only studies with
   'no offline jobs' notes and empty Offline rows.
 - **2026-12 studies (HelixML trigger work; study files studies/*_2026_12.py on branches; results under /scratch/mu2e/users/$USER/tct/<study>):**
   tz_thresh, merge_accept_override, step1_combined, grow_s1e20, nod0_rate (plus robust, df_flags, run1a_joint_reco). All detached chains of
