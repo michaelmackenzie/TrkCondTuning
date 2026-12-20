@@ -6,6 +6,8 @@ Status (2026-12-20):
   `trigger-signal-match` c17a0a1 on top of it, blocked on Mu2e/ArtAnalysis#18 (open, no review yet).
 - Mu2eBO B1 is on `external-kits-path` 0598da1, rebased onto v00_19_00 (ff2c493) without conflicts.
 - B4 done: `docs/examples/tct_tz_thresh_bo.json` passes `mu2ebo check --executor local` (2026-12-20).
+- PRs opened 2026-12-20: Mu2e/Mu2eBO#111 (B1), Mu2e/analysis-mcp#18 (`tct-metrics`), Mu2e/analysis-mcp#19
+  (A2, stacked on #18, needs Mu2e/ArtAnalysis#18).
 
 ## Summary and takeaways (last update 2026-12-20)
 
