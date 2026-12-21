@@ -43,6 +43,7 @@ import math
 import os
 import re
 import signal
+import threading
 import subprocess
 import sys
 import time
@@ -123,11 +124,17 @@ def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_WRITE_LOCK = threading.Lock()
+
+
 def _write_json(path: str, obj) -> None:
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(obj, f, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    # Runner callbacks write state.json from worker threads: serialize, and keep the
+    # temp name unique per thread so two jobs finishing together cannot collide.
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with _WRITE_LOCK:
+        with open(tmp, "w") as f:
+            json.dump(obj, f, indent=1, sort_keys=True)
+        os.replace(tmp, path)
 
 
 def _read_json(path: str) -> Optional[Dict]:
