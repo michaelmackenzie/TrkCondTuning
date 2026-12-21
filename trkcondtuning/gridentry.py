@@ -32,12 +32,13 @@ MAX_JOBS_PER_ENTRY = 10000      # prodtools submit_once limit
 
 @dataclass
 class Batch:
-    """TCT jobs sharing (kind, config, sample, files per job): one prodtools entry."""
+    """TCT jobs sharing (kind, config, sample, files per job, event cap): one prodtools entry."""
     kind: str
     config: str
     sample: str
     per_job: int
     jobs: List[Job]
+    max_events: Optional[int] = None   # the local job's `-n` (None: all events)
 
     @property
     def files(self) -> List[str]:
@@ -63,18 +64,23 @@ def plan_batches(jobs: Sequence[Job]) -> List[Batch]:
             raise ValueError(f"job {j.label}: kind {j.kind!r} cannot run on the grid (grid kinds: {GRID_KINDS})")
         if not j.inputs:
             raise ValueError(f"job {j.label} has no input files")
-        if re.search(r"inputs\.txt\s+-n\s+\d+", j.cmd):
-            raise ValueError(f"job {j.label} caps the event count (-n); the grid backend runs all events of "
-                             "its input files (test-only sample.nevents)")
-        groups.setdefault((j.kind, j.config, j.sample, len(j.inputs)), []).append(j)
+        groups.setdefault((j.kind, j.config, j.sample, len(j.inputs), event_cap(j)), []).append(j)
     out = []
-    for (kind, config, sample, per), js in groups.items():
+    for (kind, config, sample, per, cap), js in groups.items():
         fcls = {j.files.get("job.fcl") for j in js}
         if len(fcls) != 1:
             raise ValueError(f"jobs of {kind}/{config}/{sample} have different job.fcl; cannot share an entry")
         for i in range(0, len(js), MAX_JOBS_PER_ENTRY):
-            out.append(Batch(kind, config, sample, per, js[i:i + MAX_JOBS_PER_ENTRY]))
+            out.append(Batch(kind, config, sample, per, js[i:i + MAX_JOBS_PER_ENTRY], cap))
     return out
+
+
+def event_cap(job: Job) -> Optional[int]:
+    """The `-n N` of a job's mu2e command (sample.nevents), or None. On the grid it becomes the
+    prodtools entry's `events` (--events-per-job: source.maxEvents in each job's fcl), the same cap.
+    It cannot go in the batch fcl: prodtools appends its own source.maxEvents after the fcl."""
+    m = re.search(r"inputs\.txt\s+-n\s+(\d+)", job.cmd)
+    return int(m.group(1)) if m else None
 
 
 def dsconf_of(batch_id: str, attempt: int) -> str:
@@ -104,7 +110,8 @@ def lifetime_string(seconds: float) -> str:
 
 def grid_fcl_text(dumped: str, desc: str) -> str:
     """The self-contained fcl of a batch: fhicl-dump of job.fcl, with the TFileService output named
-    so prodtools can template it (nts.<owner>.<desc>.<dsconf>.<sequencer>.root)."""
+    so prodtools can template it (nts.<owner>.<desc>.<dsconf>.<sequencer>.root). The event cap is
+    not set here (see event_cap)."""
     return dumped.rstrip("\n") + f'\nservices.TFileService.fileName : "{TFILE_PATTERN.format(desc=desc)}"\n'
 
 
@@ -122,11 +129,14 @@ def make_entry(batch: Batch, dsconf: str, fcl_path: str, code: str, *, memory: s
     bad = [f for f in batch.files if not f.startswith(PNFS_INLOC)]
     if bad:
         raise ValueError(f"grid inputs must be /pnfs paths (streamed via xrootd), got e.g. {bad[0]}")
-    return {"desc": batch.desc, "dsconf": dsconf, "fcl": fcl_path, "fcl_embed": True, "code": code,
-            "njobs": len(batch.jobs), "inloc": "dir:" + PNFS_INLOC,
-            "input_data": {f: batch.per_job for f in batch.files},
-            "outloc": {"*.root": OUTSTAGE},
-            "memory": memory, "disk": disk, "expected_lifetime": expected_lifetime}
+    entry = {"desc": batch.desc, "dsconf": dsconf, "fcl": fcl_path, "fcl_embed": True, "code": code,
+             "njobs": len(batch.jobs), "inloc": "dir:" + PNFS_INLOC,
+             "input_data": {f: batch.per_job for f in batch.files},
+             "outloc": {"*.root": OUTSTAGE},
+             "memory": memory, "disk": disk, "expected_lifetime": expected_lifetime}
+    if batch.max_events is not None:
+        entry["events"] = int(batch.max_events)   # per-job source.maxEvents, set by prodtools
+    return entry
 
 
 def write_entry(path: str, entry: Dict) -> None:

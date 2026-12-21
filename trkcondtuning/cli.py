@@ -106,8 +106,9 @@ def cmd_run(args) -> None:
         sys.exit(f"ERROR: {e}")
     print(f"work directory {wd}", flush=True)
     try:
+        names = set(args.jobs or [])
         jobs.run(study, configs, kinds, wd, runner, samples=args.samples, keep_art=args.keep_art,
-                 allow_mixed=args.allow_mixed)
+                 allow_mixed=args.allow_mixed, job_filter=(lambda j: j.name in names) if names else None)
     except (RuntimeError, ValueError, FileNotFoundError) as e:
         sys.exit(f"ERROR: {e}")
 
@@ -315,6 +316,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     common(p, True)
     p.add_argument("--kinds", nargs="+", choices=ALL_KINDS, help="job kinds (default: all applicable)")
     p.add_argument("--samples", nargs="+")
+    p.add_argument("--jobs", nargs="+", metavar="NAME",
+                   help="only the jobs of these names within each sample (e.g. f000 g00; default: all)")
     p.add_argument("--cores", type=int, default=16, help="max cores at once (default 16; hard limit 20)")
     p.add_argument("--keep-art", action="store_true", help="keep dig.art / mcs.art of offline jobs")
     p.add_argument("--dry-run", action="store_true")

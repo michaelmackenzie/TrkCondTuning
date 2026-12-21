@@ -359,7 +359,7 @@ no fcl-parameter knobs, no arbitrary input lists and no paired evaluation.
 | G3 | **Done** (`gridentry.py`; relies on prodtools changes P1, P2, see 7.6). Entry JSON writer: a TCT job batch -> a prodtools entry (fcl, inputs, tarball, outstage). |
 | G4 | **Done** (`gridrunner.py`). Grid backend with the `Runner` interface: submit, poll, fetch outputs, write status, resubmit. |
 | G5 | **Done** (`tests/test_grid.py`). Unit tests with a mocked MCP client (no grid, no local mu2e jobs). |
-| G6 | Grid smoke test, **only after the user approves it**: one signal file and one background group for the baseline config, compared with the cached local results (same trigger bits). |
+| G6 | Grid smoke test, **only after the user approves it**: one signal file and one background group for the baseline config, compared with the cached local results (same trigger bits). **Ran 2026-12-21 (s2_loss, CeM f000 + NoPrimary g00; /scratch/mu2e/users/$USER/tct/grid_smoke).** All grid jobs succeeded, but TCT resubmitted them 3x and failed them: run_status `outputs` lists only nts, so `_fetch` found no log (fixed: `_files_of` also lists the outstage job dir). Re-fetched attempt 1 with the fix and compared with tz_thresh_2026_12 (same fcl/inputs): NoPrimary g00 identical (20000 events, 46 branches, all 42 TrigReport paths); CeM f000 identical on all 1998 shared events, but the grid job ran the whole file (8183 events): the `-n 2000` cap in grid.fcl is overridden by prodtools' appended `source.maxEvents: 2147483647`. Entry `events` (uncommitted gridentry change) is rejected by prodtools for RootInput (`--events-per-job is not compatible`): needs a prodtools change (allow events_per_job for RootInput; jobdef.py already applies it). |
 | G7 | **Done in TCT** (`--backend` on `run` / `eval-point`, kit param `backend`); Mu2eBO side in 7.8. `--backend` in the CLI and `tct-kit`; `kits.toml` / Mu2eBO executor for `grid`. |
 | G8 | **Done.** Docs: `docs/tct_kit.md`, PLAN.md item 7 ("local runner only") updated. |
 
@@ -479,7 +479,7 @@ Design (all in `gridrunner.py`, configurable through `GridConfig` / `TCT_GRID_*`
   should do it (open item) or Mu2eBO should read a per-kit flag from kits.toml (generic change).
 - The kit's detached child inherits the server's environment, so the same variables reach `tct eval-point`.
 
-### 7.9 Proposed G6 smoke test (needs the user's approval; not run)
+### 7.9 G6 smoke test (ran 2026-12-21; results in the G6 row above)
 
 Preconditions: prodtools changes P1 and P2 merged in the checkout `$TCT_PRODTOOLS` points at (or a branch of
 it); `getToken` and `klist` valid; `pyenv ana 2.8.0` with `TCT_PRODTOOLS` set; the baseline of the study already

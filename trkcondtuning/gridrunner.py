@@ -53,7 +53,9 @@ class GridConfig:
     poll_s            seconds between run_status rounds
     stall_s           a batch still not finished this long after submission is reported stalled
     stagger_s         pause between two submissions (concurrent grid submits race on the token)
-    tarball           a ready `muse tarball` (None: build one per software build with `muse tarball`)"""
+    tarball           a ready `muse tarball` (None: build one per software build with `muse tarball`)
+    prodtools_dir     a prodtools checkout whose worker code ships with the jobs (submit_once's
+                      prodtools_dir); None: the jobs run the CVMFS prodtools release"""
     slow_factor: float = 4.0
     min_lifetime_s: float = 3600.0
     fallback_lifetime_s: float = 12 * 3600.0
@@ -66,6 +68,7 @@ class GridConfig:
     memory: str = "4000MB"
     disk: str = "10GB"
     tarball: Optional[str] = None
+    prodtools_dir: Optional[str] = None
 
     def __post_init__(self):
         if self.slow_factor < 1 or self.max_attempts < 1 or self.retry_scale < 1:
@@ -75,7 +78,8 @@ class GridConfig:
 
     @classmethod
     def from_env(cls, environ: Optional[Dict[str, str]] = None) -> "GridConfig":
-        """TCT_GRID_SLOW_FACTOR, _FILES_PER_JOB, _MAX_ATTEMPTS, _STALL_H, _POLL_S, _MEMORY, _TARBALL."""
+        """TCT_GRID_SLOW_FACTOR, _FILES_PER_JOB, _MAX_ATTEMPTS, _STALL_H, _POLL_S, _MEMORY, _TARBALL,
+        _PRODTOOLS_DIR."""
         e = os.environ if environ is None else environ
         return cls(slow_factor=_env_num(e, "TCT_GRID_SLOW_FACTOR", 4.0),
                    files_per_job=_env_num(e, "TCT_GRID_FILES_PER_JOB", None, int),
@@ -83,7 +87,8 @@ class GridConfig:
                    stall_s=3600.0 * _env_num(e, "TCT_GRID_STALL_H", 72.0),
                    poll_s=_env_num(e, "TCT_GRID_POLL_S", 120.0),
                    memory=e.get("TCT_GRID_MEMORY") or "4000MB",
-                   tarball=e.get("TCT_GRID_TARBALL") or None)
+                   tarball=e.get("TCT_GRID_TARBALL") or None,
+                   prodtools_dir=e.get("TCT_GRID_PRODTOOLS_DIR") or None)
 
 
 @dataclass
@@ -117,30 +122,39 @@ def _write_json(path: str, obj) -> None:
     os.replace(tmp, path)
 
 
-def fhicl_dump(job: Job) -> str:
-    """Self-contained text of job.fcl (fhicl-dump in the job's environment and search path)."""
+def fhicl_dump(job: Job, env: Optional[Dict[str, str]] = None) -> str:
+    """Self-contained text of job.fcl (fhicl-dump in the job's environment, else `env` (the runner's,
+    as the local Runner does), and the job's search path)."""
     exports = [ln for ln in job.cmd.splitlines() if ln.startswith("export ")]
     script = "\n".join(exports + ["fhicl-dump job.fcl"]) + "\n"
-    r = subprocess.run(["bash", "-c", script], cwd=job.dir, env=job.env, capture_output=True, text=True)
+    use = job.env if job.env is not None else env
+    if use is None:
+        raise GridError(f"job {job.label} has no environment to run fhicl-dump in")
+    r = subprocess.run(["bash", "-c", script], cwd=job.dir, env=use, capture_output=True, text=True)
     if r.returncode != 0:
         raise GridError(f"fhicl-dump job.fcl failed in {job.dir}: {r.stderr[-500:]}")
     return r.stdout
 
 
-def make_tarball(wd: str, job: Job) -> str:
-    """`muse tarball` of the job's muse work area, once per software build (cached under <wd>/grid/tarballs)."""
+def make_tarball(wd: str, job: Job, env: Optional[Dict[str, str]] = None) -> str:
+    """`muse tarball` of the job's muse work area, once per software build (cached under <wd>/grid/tarballs).
+    Runs in the job's environment, else `env` (the runner's)."""
     from . import env as envmod
-    if job.env is None:
+    use = job.env if job.env is not None else env
+    if use is None:
         raise GridError(f"job {job.label} has no environment to build the code tarball in")
-    prov = json.dumps(envmod.provenance(job.env), sort_keys=True, default=str)
+    # only what goes into the tarball: not the time, host, user or TCT's own state (one tarball per build)
+    full = envmod.provenance(use)
+    prov = json.dumps({k: full.get(k) for k in ("musework", "build", "repos", "backing")},
+                      sort_keys=True, default=str)
     h = hashlib.sha1(prov.encode()).hexdigest()[:12]
     dest = os.path.join(wd, GRID_DIR, "tarballs", f"Code.{h}.tar.bz2")
     if os.path.exists(dest):
         return dest
-    work = job.musework or job.env.get("MUSE_WORK_DIR")
+    work = job.musework or use.get("MUSE_WORK_DIR")
     if not work:
         raise GridError("cannot tell the muse work area to tar (job.musework / MUSE_WORK_DIR)")
-    r = subprocess.run(["muse", "tarball"], cwd=work, env=job.env, capture_output=True, text=True)
+    r = subprocess.run(["muse", "tarball"], cwd=work, env=use, capture_output=True, text=True)
     path = None
     for line in r.stdout.splitlines():
         if line.startswith("Tarball:"):
@@ -158,7 +172,7 @@ class GridRunner:
                  env: Optional[Dict[str, str]] = None, dry_run: bool = False,
                  progress: Callable[[str], None] = None, user: Optional[str] = None,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time,
-                 dump_fcl: Callable[[Job], str] = fhicl_dump,
+                 dump_fcl: Optional[Callable[[Job], str]] = None,
                  tarball: Optional[Callable[[Job], str]] = None):
         self.wd = os.path.abspath(wd)
         self.client = client
@@ -168,8 +182,9 @@ class GridRunner:
         self.dry_run = dry_run
         self._print_fn = progress or (lambda s: print(s, flush=True))
         self.user = user or ge.user_name()
-        self._sleep, self._clock, self._dump = sleep, clock, dump_fcl
-        self._tarball = tarball or (lambda job: self.config.tarball or make_tarball(self.wd, job))
+        self._sleep, self._clock = sleep, clock
+        self._dump = dump_fcl or (lambda job: fhicl_dump(job, self.env))
+        self._tarball = tarball or (lambda job: self.config.tarball or make_tarball(self.wd, job, self.env))
         self._stop = False
         self.max_cores = None
         # jobs.build_jobs reads this: split background samples into grid-sized jobs
@@ -259,8 +274,9 @@ class GridRunner:
         self._save_history(batch, hist)
         try:
             entry = self._prepare(batch, dsconf, attempt, tries)
+            extra = {"prodtools_dir": self.config.prodtools_dir} if self.config.prodtools_dir else {}
             reply = self.client.call("write", "submit_once", json=entry, desc=batch.desc, dsconf=dsconf,
-                                     run_as="self")
+                                     run_as="self", **extra)
         except (GridError, ValueError, OSError) as e:
             self._set_attempt(batch, attempt, state="submit_error", error=str(e))
             self._print(f"grid: submit of {name} failed: {e}")
@@ -284,17 +300,18 @@ class GridRunner:
 
     @staticmethod
     def _files_of(reply: Dict, i: int) -> List[str]:
-        outs = reply.get("outputs") or {}
-        got = outs.get(i, outs.get(str(i)))
-        if got is not None:
-            return list(got)
+        """Job i's files on outstage. run_status' `outputs` lists only the data files (not the
+        log), so the job's outstage directory is always listed too."""
         if i in ((reply.get("jobs") or {}).get("failed") or []):
             return []   # a failed job's outputs (if any) are not trusted
+        outs = reply.get("outputs") or {}
+        got = list(outs.get(i, outs.get(str(i))) or [])
         base = os.path.join(reply.get("outstage") or "", str(reply.get("cluster_id")), str(i))
         try:
-            return [os.path.join(base, n) for n in sorted(os.listdir(base))]
+            listed = [os.path.join(base, n) for n in sorted(os.listdir(base))]
         except OSError:
-            return []
+            listed = []
+        return got + [f for f in listed if f not in got]
 
     @staticmethod
     def _copy(src: str, dst: str) -> None:

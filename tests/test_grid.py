@@ -73,7 +73,7 @@ class FakeClient:
                 continue
             open(log, "w").write("garbage\n" if (run["n"], i) in self.bad_log else LOG_OK)
             open(root, "w").write(f"root of run {run['n']} job {i}")
-            outs[i] = [log, root]
+            outs[str(i)] = [root]   # like prodtools: data files only (the log is not listed), str keys (JSON)
         out.update({"jobs": {"expected": njobs, "ok": njobs - len(failed), "failed": failed, "unknown": [],
                              "exit_codes": {i: 1 for i in failed}},
                     "outputs": outs, "cluster_id": run["cluster"],
@@ -197,12 +197,12 @@ def test_batches_entry_and_names():
             raise AssertionError("timing must not be planned for the grid")
     capped = make_jobs(wd, n=1)[0]
     capped.cmd += "mu2e -c job.fcl -S inputs.txt -n 100\n"
-    try:
-        ge.plan_batches([capped])
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("event caps are refused")
+    cb = ge.plan_batches([capped, make_jobs(wd, n=2)[1]])   # a cap splits the batch and is kept
+    assert sorted((b.max_events or 0) for b in cb) == [0, 100]
+    assert "maxEvents" not in ge.grid_fcl_text("a : 1\n", "tcttrig")   # prodtools would override it
+    ents = {b.max_events: ge.make_entry(b, "d", "/w/grid.fcl", "/d/C.tar.bz2", memory="1MB", disk="1GB",
+                                        expected_lifetime="1h") for b in cb}
+    assert ents[100]["events"] == 100 and "events" not in ents[None]
 
 
 def test_resources():
@@ -238,9 +238,14 @@ def test_run_success_layout_and_cache():
         assert is_cached(j)
     subs = [c for c in cl.calls if c[1] == "submit_once"]
     assert len(subs) == 1 and subs[0][0] == "write" and subs[0][2]["run_as"] == "self"
+    assert "prodtools_dir" not in subs[0][2]   # default: the CVMFS release runs on the worker
     assert [c[2]["user"] for c in cl.calls if c[1] == "run_status"] == ["u", "u"]   # running, then done
     again = runner_for(wd, FakeClient(TMP)).submit(jobs)
     assert all(r.cached for r in again)   # cached: nothing is submitted
+    wd2 = os.path.join(TMP, "wpd")
+    cl2 = FakeClient(TMP)
+    runner_for(wd2, cl2, prodtools_dir="/p/pt").submit(make_jobs(wd2, n=1))
+    assert [c[2].get("prodtools_dir") for c in cl2.calls if c[1] == "submit_once"] == ["/p/pt"]
 
 
 def test_unknown_is_not_a_failure():
@@ -370,9 +375,23 @@ def test_files_per_job_splits_background():
     assert gr.GridRunner("/w", config=gr.GridConfig(files_per_job=3), user="u").bkg_files_per_job == 3
 
 
+def test_no_env_is_a_clear_error():
+    # the CLI keeps the muse environment on the runner (job.env None): with neither, a GridError
+    j = make_jobs(os.path.join(TMP, "wenv"), n=1)[0]
+    j.env = None
+    for f in (lambda: gr.fhicl_dump(j, None), lambda: gr.make_tarball(TMP, j, None)):
+        try:
+            f()
+        except gridmcp.GridError:
+            continue
+        raise AssertionError("expected GridError")
+
+
 def test_config_from_env():
     c = gr.GridConfig.from_env({"TCT_GRID_SLOW_FACTOR": "6", "TCT_GRID_FILES_PER_JOB": "2", "TCT_GRID_STALL_H": "10"})
     assert c.slow_factor == 6.0 and c.files_per_job == 2 and c.stall_s == 36000.0 and c.max_attempts == 3
+    assert c.prodtools_dir is None
+    assert gr.GridConfig.from_env({"TCT_GRID_PRODTOOLS_DIR": "/p/pt"}).prodtools_dir == "/p/pt"
     try:
         gr.GridConfig(slow_factor=0.5)
     except ValueError:
