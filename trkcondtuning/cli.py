@@ -3,12 +3,12 @@ tct: command-line interface.
 
   tct run STUDY [--configs C ...] [--kinds trig offline stage timing] [--samples S ...]
                 [--cores N] [--workdir WD] [--keep-art] [--dry-run] [--allow-mixed]
-                [--no-node-aware]
+                [--no-node-aware] [--backend local|grid]
   tct status STUDY [--workdir WD]
   tct fcl STUDY --config C --kind K --sample S [--workdir WD]
   tct eval-point STUDY --template T (--param k=v ... | --params-json J) [--kinds trig,timing,offline]
                 [--sample-set tune|holdout] [--bkg-groups N] [--cores N] [--dry-run] [--out FILE]
-                [--submit | --status HANDLE | --results HANDLE]     (trkcondtuning.evalpoint)
+                [--submit | --status HANDLE | --results HANDLE] [--backend local|grid]  (trkcondtuning.evalpoint)
   tct explore STUDY [--phases reco trigger] [--cores N] [--no-node-aware]   (trkcondtuning.explore)
   tct evaluate STUDY [--configs ...]             (trkcondtuning.report)
   tct report STUDY [--configs ...]               (trkcondtuning.report)
@@ -79,14 +79,29 @@ def _prepare(args, study: Study, record: bool = True):
     return wd, env
 
 
+def make_runner(args, wd: str, env, **kw):
+    """The runner of --backend local (default) or grid. Grid: mu2e jobs of the grid kinds run through the
+    prodtools MCP servers (needs mcp + $TCT_PRODTOOLS); other kinds (timing) run on this node."""
+    local = Runner(max_cores=args.cores, env=env, dry_run=args.dry_run, node_aware=not args.no_node_aware)
+    if getattr(args, "backend", "local") == "local":
+        return local
+    from .gridmcp import GridError, ProdtoolsClient
+    from .gridrunner import GridConfig, GridRunner
+    try:
+        client = None if args.dry_run else ProdtoolsClient()
+        return GridRunner(wd, client=client, config=GridConfig.from_env(), local=local, env=env,
+                          dry_run=args.dry_run)
+    except (GridError, ValueError) as e:
+        sys.exit(f"ERROR: {e}")
+
+
 def cmd_run(args) -> None:
     study = load_study(args.study)
     wd, env = _prepare(args, study)
     configs = _configs(study, args.configs, wd)
     kinds = args.kinds or ALL_KINDS
     try:
-        runner = Runner(max_cores=args.cores, env=env, dry_run=args.dry_run,
-                        node_aware=not args.no_node_aware)
+        runner = make_runner(args, wd, env)
     except ValueError as e:
         sys.exit(f"ERROR: {e}")
     print(f"work directory {wd}", flush=True)
@@ -137,6 +152,7 @@ def cmd_eval_point(args) -> None:
         if args.submit:
             extra = ["--no-node-aware"] if args.no_node_aware else []
             extra += ["--allow-mixed"] if args.allow_mixed else []
+            extra += ["--backend", args.backend] if args.backend != "local" else []
             print(json.dumps(evalpoint.submit(study, args.study, wd, args.template, values, kinds, args.sample_set,
                                               args.bkg_groups, args.cores, extra), indent=1))
             return
@@ -144,8 +160,7 @@ def cmd_eval_point(args) -> None:
         done = bool(existing and existing["state"] == "completed" and not args.force and not args.dry_run)
         if not done:
             wd, env = _prepare(args, study, record=not os.path.exists(os.path.join(wd, "study.json")))
-        runner = Runner(max_cores=args.cores, env=None if done else env, dry_run=args.dry_run,
-                        node_aware=not args.no_node_aware)
+        runner = make_runner(args, wd, None if done else env)
         if args.dry_run:
             res = evalpoint.evaluate(study, wd, args.template, values, kinds, args.sample_set, args.bkg_groups, runner)
             print(json.dumps({"dry_run": True, **res["metadata"]}, indent=1))
@@ -285,6 +300,12 @@ def main(argv: Optional[List[str]] = None) -> None:
         if configs:
             p.add_argument("--configs", nargs="+", help="configuration names (default: study.configs())")
 
+    def backend(p):
+        p.add_argument("--backend", choices=["local", "grid"], default="local",
+                       help="where the mu2e jobs run: this node (default) or the grid through the prodtools MCP "
+                       "servers (trig jobs only; timing stays local). Grid needs TCT_PRODTOOLS, the `mcp` package "
+                       "(pyenv ana 2.8.0) and a Kerberos ticket; nothing is declared in SAM. See docs/tct_kit.md")
+
     def node_aware(p):
         p.add_argument("--no-node-aware", action="store_true",
                        help="do not count the user's other mu2e processes on the node against --cores "
@@ -297,6 +318,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--cores", type=int, default=16, help="max cores at once (default 16; hard limit 20)")
     p.add_argument("--keep-art", action="store_true", help="keep dig.art / mcs.art of offline jobs")
     p.add_argument("--dry-run", action="store_true")
+    backend(p)
     node_aware(p)
     p.set_defaults(func=cmd_run)
 
@@ -315,6 +337,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     p.add_argument("--submit", action="store_true", help="start detached; print the handle")
     p.add_argument("--status", metavar="HANDLE", help="state of a submitted point")
     p.add_argument("--results", metavar="HANDLE", help="results of a completed point")
+    backend(p)
     node_aware(p)
     p.set_defaults(func=cmd_eval_point)
 

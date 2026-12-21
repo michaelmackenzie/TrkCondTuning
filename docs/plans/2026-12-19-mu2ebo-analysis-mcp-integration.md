@@ -10,7 +10,7 @@ Status (2026-12-20):
 - PRs opened 2026-12-20: Mu2e/Mu2eBO#111 (B1), Mu2e/analysis-mcp#18 (`tct-metrics`), Mu2e/analysis-mcp#19
   (A2, stacked on #18, needs Mu2e/ArtAnalysis#18).
 
-## Summary and takeaways (last update 2026-12-20)
+## Summary and takeaways (last update 2026-12-21)
 
 - **Split the work three ways.**
   - analysis-mcp holds the metric definitions.
@@ -29,6 +29,8 @@ Status (2026-12-20):
   - truth-matched trigger bits;
   - an Offline fake/background-track metric;
   - a held-out sample to re-check the winning configuration.
+- **Grid backend (section 7, started 2026-12-21):** TCT's runner sends jobs through the prodtools MCP
+  (`submit_once` to outstage, nothing declared in SAM); timing stays local.
 - **Pilot:** `tz_thresh` has three continuous parameters (clusterThresh, recoverWindow,
   chunkFitThresh) and a greedy TCT result to compare against.
 
@@ -292,3 +294,206 @@ Toykit is the only native kit so far, so `tct-kit` would be the first production
   pilot.
 - Should the TCT greedy exploration stay for discrete candidates, with BO run on top for continuous
   parameters, or should both be one Mu2eBO study with categorical knobs (B3)?
+
+## 7. Grid backend: TCT jobs through the prodtools MCP (approach A, added 2026-12-21)
+
+### 7.1 Why, and the choice
+
+The pilot (2026-12-20) ran 40 points in 2 h 15 min on 15 local cores, and its utility resolution was
+limited by background statistics (about 68 triggered NoPrimary events per point). Studies with many
+knobs need about 10 evaluations per knob, many points per round and several times more background.
+That does not fit the 20-core interactive node.
+
+Mu2eBO's own grid path is its `prodtools` kit (`core/adapters/prodtools.py`). It drives the prodtools
+write and read MCP servers (`push_cnf` / `run_submissions` / `run_status`) for production-style steps:
+code tarball + `dsconf`, knobs only on geometry and job size, outputs to SAM-declared datasets. It has
+no fcl-parameter knobs, no arbitrary input lists and no paired evaluation.
+
+- **Approach A (chosen):** TCT's runner gets a second backend that sends its jobs through the prodtools
+  MCP. Mu2eBO keeps calling `tct-kit` unchanged; only where the mu2e jobs run changes. Everything in
+  section 2 stays in TCT.
+- Approach B (rejected): teach Mu2eBO's prodtools kit fcl knobs and paired analysis. It would duplicate
+  TCT's fcl composition and pairing.
+
+### 7.2 Constraints
+
+- **No SAM declarations of any kind** for TCT runs: no datasets, no definitions, no file declarations.
+  Use prodtools `submit_once` with `outloc` = `outstage` (outputs to a scratch directory, nothing
+  declared; see prodtools `mcp/SUBMIT.md`, "Try something without touching SAM"). Check whether
+  `submit_once` declares the job package (cnf) itself; if it does, that has to be solved in prodtools
+  before TCT uses it.
+- **Inputs as explicit file lists** (TCT's `samples/*.txt`), passed as xrootd URLs. No SAM definition
+  made to wrap them.
+- **The code is a private build.** It goes as a `muse tarball` of the TCT work area (`Config.musework`),
+  made once per build hash and reused.
+- **Talk to prodtools through MCP**, using the stdio servers of a prodtools checkout found from the
+  environment (e.g. `TCT_PRODTOOLS`, falling back to `MU2EBO_PRODTOOLS`). No personal paths in code.
+- **Timing stays local.** `cpu_ratio` needs the baseline and the point side by side on one node. On the
+  grid backend, `kinds=trig` (and later `reco`) runs on the grid; timing runs as a separate local
+  stage, mainly as repeated pairs for finalists.
+- **Each `desc` + `dsconf` is used once** (prodtools rule). Derive the dsconf from the job's hash plus an
+  attempt number, so a resubmission gets a new name.
+
+### 7.3 Design sketch
+
+- **Same job unit.** A TCT `Job` is a directory with `job.fcl`, `inputs.txt` and `cmd.sh`, cached by
+  hash. The grid backend takes the same `submit(jobs) -> results` interface as `Runner`.
+- **Grouping.** One `submit_once` per (config, sample) batch, one grid job per TCT job (a signal file or
+  a background group), if prodtools entries allow per-job input lists. Otherwise one run per TCT job.
+- **Outputs back into the job directory.** When `run_status` says `done`, copy each job's outputs
+  (art log and the trigger/ntuple files TCT reads) from `outstage` into the TCT job directory and write
+  `status.json` as the local runner does. `explore`, `evalpoint` and the cache then work unchanged.
+- **Failures.** `submit_once` has no recovery: resubmit failed jobs under a new dsconf, up to a limit,
+  then fail the point with a clear error. `unknown` from `run_status` is never a failure.
+- **Selection.** A `--backend local|grid` option on `run`/`eval-point` and a study or kit setting; the
+  kit server passes it through. Mu2eBO's executor check for native kits then needs `grid` allowed for
+  `tct-kit` (`kits.toml` entry).
+- **Credentials.** Kerberos ticket and token as prodtools needs them; a clear error when missing.
+
+### 7.4 Work items
+
+| Id | Item |
+|---|---|
+| G1 | **Done 2026-12-21 (7.6).** Survey prodtools `submit_once` / `run_status` / entry JSON: per-job input lists, user fcl, code tarball, outstage layout, whether anything touches SAM. Record the findings here. |
+| G2 | **Done** (`gridmcp.py`). Minimal MCP client in TCT for the prodtools stdio servers (spawn, initialize, call one tool), path from the environment. |
+| G3 | **Done** (`gridentry.py`; relies on prodtools changes P1, P2, see 7.6). Entry JSON writer: a TCT job batch -> a prodtools entry (fcl, inputs, tarball, outstage). |
+| G4 | **Done** (`gridrunner.py`). Grid backend with the `Runner` interface: submit, poll, fetch outputs, write status, resubmit. |
+| G5 | **Done** (`tests/test_grid.py`). Unit tests with a mocked MCP client (no grid, no local mu2e jobs). |
+| G6 | Grid smoke test, **only after the user approves it**: one signal file and one background group for the baseline config, compared with the cached local results (same trigger bits). |
+| G7 | **Done in TCT** (`--backend` on `run` / `eval-point`, kit param `backend`); Mu2eBO side in 7.8. `--backend` in the CLI and `tct-kit`; `kits.toml` / Mu2eBO executor for `grid`. |
+| G8 | **Done.** Docs: `docs/tct_kit.md`, PLAN.md item 7 ("local runner only") updated. |
+
+### 7.5 Open questions
+
+- Grid latency per round versus Mu2eBO batch size `q`: how large must `q` be for the grid to pay?
+  Check how Mu2eBO's pickers behave at q = 10-50.
+- Muse tarball size and upload per build; where the tarball lives.
+- Whether outputs should stay on pnfs scratch and be read there (no copy) once TCT's readers accept
+  remote paths.
+
+### 7.6 G1 findings (2026-12-21)
+
+Source: prodtools checkout (`$TCT_PRODTOOLS`), read-only survey; the two servers' `--check` pass, and one
+read-only `run_status` of a nonexistent run came back as `{"error": {"kind": "not_found", ...}}` (a refusal
+is a normal reply with an `error` block, not an MCP error; `GridError.kind` carries it).
+
+**SAM-free: yes for `submit_once` with outstage.**
+- `submit_once` is `json2jobdef --once` (`mcp/src/prodtools_mcp_write/tools.py:377-422`, run_as="self" only).
+  `utils/json2jobdef.py:891-1003`: "Nothing reaches SAM, the cnf included": the cnf ships with the jobs
+  (`-f dropbox://`), no ledger, no recovery; every `outloc` must be `outstage` (`:924-933`).
+- Worker: `utils/runmu2e.py:341-399` outstage outputs are copied to `$MU2EGRID_WFOUTSTAGE/<cluster>/<proc>/`
+  and never reach pushOutput; the log is copied the same way (`:466-467`); `dir:` inloc sets
+  `track_parents=False` (`:962`), so no SAM lookup of inputs either.
+- Code tarball: `code` entries (no `simjob_setup`) are accepted by `submit_once` (`tools.py:109-136`,
+  `_code_setup`; `push_cnf` refuses them). A private `muse tarball` works, unpacked once per sha256 under
+  `/exp/mu2e/data/users/$USER/prodtools/code/`. Writing the tarball under the work directory is fine.
+- `run_status(name, user)` (`mcp/src/prodtools_mcp/tools/runs.py:60-120`): `running`, `done`, `short` (with
+  `jobs.failed`, `jobs.exit_codes`), `unknown` ("not a failure", `:113-117`), `failed`; `outputs` maps job
+  index -> files under `<outstage>/<cluster>/<proc>/`, capped (`INDEX_CAP`); TCT falls back to listing the
+  directory. Max 10000 jobs per entry. Name = `cnf.<user>.<desc>.<dsconf>.0`; a desc+dsconf pair is single-use
+  per user, also after a failed attempt (`SUBMIT.md`, "Things that bite").
+- Outputs: a TFileService file named like `nts.owner.<desc>.version.sequencer.root` is templated into the
+  output list (`utils/jobdef.py:500-503`, `_replace_placeholders`), so `ana.root` must be renamed in the grid fcl.
+
+**Update 2026-12-21: P1 and P2 are implemented on prodtools branch `tct-abs-inputs-local-fcl`
+(not yet merged; see below for the shape TCT now sends).** P1: under a `dir:` inloc an input may be an
+absolute path (under the dir: path) or a URL; TCT uses inloc `dir:/pnfs/`, so the worker streams the
+/pnfs paths via xrootd (an inloc of `dir:/` would have read them as POSIX paths, which fails on the
+grid). Sequencers come from basenames; `check_inputs` stats the absolute paths. P2: an opt-in entry key
+`"fcl_embed": true` embeds an absolute, local `fcl` instead of `#include`-ing it; without the key nothing
+changes. The original findings follow; the `dir:/` and "absolute fcl is embedded" shapes in them are
+superseded by the above.
+
+**Blockers (nothing declared to work around them; the minimal prodtools change is given).** TCT's code is
+written against this intended interface; G6 cannot run until both exist.
+- **P1, explicit input lists without SAM.** `input_data` keys are SAM dataset names resolved by a SAM query
+  (`json2jobdef.py:198-246`, `_write_sam_inputs`; a query of existing data is a read, not a declaration, but it
+  returns the whole dataset, not TCT's subset, e.g. the holdout files 6-12). The SAM-free shape is `dir:<path>`
+  inloc with bare basenames (`:187-196`), joined literally to one directory (`utils/file_resolver.py:498-503`);
+  dCache keeps a dataset's files in hashed subdirectories, so one `dir:` cannot name them, and
+  `inloc "dir:/"` would give `//pnfs/...`. *Change:* in `FileResolver.locate`/`url`, under a `dir:` inloc
+  a filename that starts with `/` is used as is. TCT then sends `inloc "dir:/"` and `input_data`
+  {absolute /pnfs path: merge_factor}. Unchecked: whether the sequencer derivation (`apply_sequencer_suffix`,
+  `job_common.sequencer`) accepts path-shaped inputs; the same patch must keep basenames there.
+- **P2, a custom fcl.** `fcl` is only `#include`d into `template.fcl` (`utils/prod_utils.py:175-215`) and the
+  worker resolves it on the tarball's FHICL_FILE_PATH (`json2jobdef.py:573-626`, `jobdef.py` embeds `template.fcl`,
+  not an expanded fcl). TCT's per-point fcl lives in the job directory (settings rendered from fragments, found
+  through `MU2E_SEARCH_PATH`), which a worker cannot see, and rebuilding a code tarball per point is not
+  workable. *Change:* an absolute `fcl` path to an existing local file is embedded verbatim instead of included.
+  TCT writes a self-contained `grid.fcl` (`fhicl-dump job.fcl` + the renamed TFileService output).
+- Not blockers, to confirm in G6: merge-type jobs without `events`; the job's art stdout log is
+  `log.<owner>.<desc>.<dsconf>.<seq>.log` on outstage and carries the TrigReport; all jobs of an entry share one
+  merge factor (TCT groups jobs by input count, so the shorter last background group is its own entry).
+
+### 7.7 Variable node speed (grid nodes differ by several x)
+
+Design (all in `gridrunner.py`, configurable through `GridConfig` / `TCT_GRID_*`):
+1. **Job size and stragglers.** A point finishes with its slowest job, so background is split finer on the
+   grid: `files_per_job` (`TCT_GRID_FILES_PER_JOB`) replaces the study's `ngroups` (`jobs._split`; the runner
+   attribute `bkg_files_per_job` is read by `jobs.run`). Signal jobs are already one file each. Job
+   directories of a finer split differ from the local ones (`g00..gNN`): use a separate `--workdir` per
+   split, or stale directories are summed.
+2. **Requested lifetime.** `expected_lifetime` = median local wall time per input file of finished *local*
+   jobs of the same (kind, sample) in the work directory (status.json `seconds` and `inputs.txt`; grid jobs are
+   excluded) x files x `slow_factor` (default 4, `TCT_GRID_SLOW_FACTOR`), at least 1 h; with no local
+   measurement, a 12 h fallback and a printed note. Memory (default 4000MB) cannot be derived: the local runner
+   does not record peak memory. A resubmission multiplies memory and lifetime by `retry_scale` (1.5); jobs killed
+   for exceeding either are ordinary failures (nonzero exit code in `run_status`) and are resubmitted.
+3. **A slow job is not a failed job.** No wall-clock failure. A batch is only reported stalled `stall_s` after
+   submission (default 72 h, `TCT_GRID_STALL_H`): its jobs fail with a "stalled" reason, the run is not
+   cancelled and a later `submit()` adopts it. `unknown` and transient `run_status` errors keep polling;
+   `auth_expired` stops (never retried). Not implemented: duplicating stragglers (second copy of the slowest
+   jobs under a new dsconf, first result wins); the batch/state layout allows it.
+4. **No grid timing as a metric.** `cpu_ratio` and every timing metric come only from the local `timing` kind
+   (`GridRunner` sends non-grid kinds to the local runner; `GRID_KINDS = ("trig",)`). status.json of a grid job
+   has `backend: "grid"`, `run`, `attempt`, `tries`, `index`, `seconds` (wall since submission, informative) and
+   `node` {host, site, cpu} parsed best-effort from the job log (`gridentry.parse_node`; whether the jobsub log
+   carries them is for G6 to show). Local-measured seconds ignore `backend: grid`.
+5. **Mu2eBO polling and stall limits** (Mu2eBO-kits worktree; not edited):
+   - Steps (`core/scheduler.py:340-368`): `status` is polled until a terminal state, at the kit's `poll_ms` hint
+     clamped to `poll_s` from kits.toml; there is no age limit on a point. The only per-call limits are the kit's
+     `timeouts` (per tool call, not per point). `UNKNOWN_LIMIT_S = 6 h` (`core/adapters/prodtools.py:52`) belongs
+     to the prodtools adapter, not to native kits. `graph/pool.py:32-37` `STALL_WARN_S = 24 h` only upgrades a
+     heartbeat to a WARNING (REPORT-ONLY, `:48`); it never abandons a child. A slow but healthy grid point is
+     not abandoned.
+   - `progress {done,total,ok}` is written for the dashboard only (a missing update shows the step as stalled,
+     it does not stop it). tct-kit reports it from the runner's `[n/total]` lines (grid: one line per finished
+     grid job) and keeps `state: "working"` while any job is out. The local timing runner's own `[n/m]` lines
+     share the counter (open, cosmetic).
+   - `--q`: `graph/pool.py` `run_rolling` keeps `q` points in flight and refills as each finishes
+     (asynchronous, with a launch stagger of `launch_stagger_s`), so uneven point latency costs little; the
+     closed-loop *barrier* only waits for the whole graph run. Point it at q large enough that the grid, not
+     the pool, is the limit.
+
+### 7.8 Mu2eBO side of `--backend grid` (notes only)
+
+- tct-kit is a native kit in `kits.toml` (`executors = ["local"]` today). For the grid backend: add `"grid"` to
+  `executors` (`core/kit_config.py:32` fields; `core/contract.py:357-375` `executor_problems` refuses a kit
+  without the executor), or keep `local` and select the backend by param `backend: "grid"` / `TCT_BACKEND=grid` in
+  the kit's `set`. Mu2eBO's `--executor` is not passed to a native kit (`core/contract.py:316-335`), so TCT
+  cannot see it: the study's fixed key `backend` (or the env) is the switch.
+- The kit server's environment needs: `TCT_PRODTOOLS` (`= ${MU2EBO_PRODTOOLS}` in `set`), and in
+  `env_passthrough` `KRB5CCNAME`, `XDG_RUNTIME_DIR`, `JOBSUB_DROPBOX_SERVER_LIST` (as the prodtools write server in
+  `kits.toml`; each listed variable must be set). Native kits get `requires_kerberos=False`
+  (`core/kit_registry.py`, native block), so `--executor grid` will not check the ticket: tct-kit's `check`
+  should do it (open item) or Mu2eBO should read a per-kit flag from kits.toml (generic change).
+- The kit's detached child inherits the server's environment, so the same variables reach `tct eval-point`.
+
+### 7.9 Proposed G6 smoke test (needs the user's approval; not run)
+
+Preconditions: prodtools changes P1 and P2 merged in the checkout `$TCT_PRODTOOLS` points at (or a branch of
+it); `getToken` and `klist` valid; `pyenv ana 2.8.0` with `TCT_PRODTOOLS` set; the baseline of the study already
+evaluated locally (cached trigger bits in its work directory). Use a fresh `--workdir` for the grid run and the
+same study / configuration; nothing is declared in SAM (outstage only).
+1. `tct run` has no per-job filter, so use the Python API (under `pyenv ana 2.8.0`): `jobs.run(study, [baseline],
+   ["trig"], wd_grid, GridRunner(wd_grid, ProdtoolsClient(), local=None), samples=[sig, bkg],
+   job_filter=lambda j: j.name in ("f000", "g00"))`: one signal file (1 grid job) and background group g00.
+2. Dry run first: `tct run ... --backend grid --dry-run` lists the batches without a client.
+3. Expected grid calls: 2 `submit_once` (`run_as="self"`, entries with `outloc {"*.root": "outstage"}`), `run_status`
+   polls; no `push_cnf`, `run_submissions`, `run_local`. Read the entry JSON in `<wd>/grid/<batch>/entry.a1.json`
+   before the first submit and confirm `code`, `fcl`, `input_data` and the 1 file / 1 group inputs.
+4. Compare with the cached local results of the same two jobs: `ana.root` run/subrun/event of both runs identical
+   and the trigger bits equal event by event (a tolerance of 0 for trigger decisions, the helices should be
+   bit-identical because the same code and inputs are used); the TrigReport counts in `job.log` equal.
+5. Record, to size the production use: queue time, run time and requested lifetime of each job, the worker
+   node/CPU found in `status.json`, outstage size; and check that `ls <outstage>` shows only the expected files.

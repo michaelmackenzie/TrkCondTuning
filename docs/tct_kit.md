@@ -66,7 +66,8 @@ Mu2eBO study rules that the TCT example had to follow:
 - a constraint must name an objective (at most one), so `cpu_ratio` is a second objective (`min`, constraint
   `max` 1.2) rather than an extra metric;
 - every variable in `env_passthrough` must be set, or the kit is not started: list only the ones you set;
-- the kit runs only with `--executor local`.
+- the kit runs only with `--executor local` (today's kits.toml entry); the grid backend below is selected by the
+  `backend` param, not by `--executor`.
 
 - **Interpreter**: serving needs the `mcp` package (`mcp.server.mcpserver`, mcp >= 2; mcp 1.x FastMCP is a
   fallback). rootana 2.5.0 has no `mcp`; ana 2.8.0 does (ana 2.7.0 has mcp 1.x). The TCT core and `KitStore`
@@ -81,3 +82,26 @@ Mu2eBO study rules that the TCT example had to follow:
   kills its jobs.
 - **Cores**: each point's runner is node-aware (counts the user's other mu2e processes against `cores`); with
   q concurrent points the sum still obeys the 20-core limit through that count. Verify with q = 2-4.
+
+## Grid backend (`--backend grid`, `backend: "grid"`)
+
+The mu2e jobs of a point can run on the grid through the prodtools MCP servers instead of the node; the
+metrics, cache, handle and results are unchanged (the job directories end up as after a local run). Design and
+open prodtools changes: `docs/plans/2026-12-19-mu2ebo-analysis-mcp-integration.md` section 7.
+- **Select**: `tct run|eval-point ... --backend grid`; kit param `backend: grid` (fixed key, not part of the point's
+  identity) or `TCT_BACKEND=grid` in the kit server's environment.
+- **Needs**: `TCT_PRODTOOLS` (else `MU2EBO_PRODTOOLS`) = a prodtools checkout with `mcp/scripts/start_write_mcp.sh` and
+  `start_mcp.sh` and the P1/P2 changes of section 7.6; the `mcp` package in TCT's interpreter (pyenv ana 2.8.0);
+  `getToken` and a Kerberos ticket; for the kit also `KRB5CCNAME`, `XDG_RUNTIME_DIR`, `JOBSUB_DROPBOX_SERVER_LIST` passed
+  through (Mu2eBO `kits.toml` `env_passthrough`).
+- **Nothing is declared in SAM**: `submit_once` with outputs on outstage, inputs as explicit file lists, code as a
+  `muse tarball` of the software build (once per build, under `<workdir>/grid/tarballs`).
+- **Only `trig` jobs run on the grid**; `timing` (hence `cpu_ratio`), `offline` and `stage` run on this node, as before.
+- **State**: `<workdir>/grid/<batch>/` holds the grid fcl, the entry JSON and `state.json` (one record per
+  submission; a restarted process adopts a live run instead of submitting again). Each batch is one (config,
+  sample) with equal input counts; a failed job is resubmitted under a new dsconf (batch hash + attempt number) with
+  1.5x memory and lifetime, up to 3 attempts. No cancel tool exists: `cancel` stops polling, the grid jobs finish.
+- **Tuning** (environment, all optional): `TCT_GRID_SLOW_FACTOR` (4; requested lifetime = local time per file x files x
+  this), `TCT_GRID_FILES_PER_JOB` (finer background jobs: use a separate work directory per split),
+  `TCT_GRID_MAX_ATTEMPTS` (3), `TCT_GRID_STALL_H` (72), `TCT_GRID_POLL_S` (120), `TCT_GRID_MEMORY` (4000MB),
+  `TCT_GRID_TARBALL` (a ready code tarball). Grid wall times are never a metric; status.json records the worker node.

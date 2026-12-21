@@ -62,12 +62,14 @@ def _script(wd: str, steps: List[str], keep: bool = True, cleanup: Sequence[str]
     return "\n".join(lines) + "\n"
 
 
-def _split(sample: Sample, wd: str):
-    """[(job name, [input files], nevents or None)]"""
+def _split(sample: Sample, wd: str, files_per_job: Optional[int] = None):
+    """[(job name, [input files], nevents or None)]. files_per_job (grid backend): background groups
+    of at most that many files instead of sample.ngroups groups."""
     files = inputs.sample_files(sample, wd)
     if sample.role == "background":
+        ngroups = -(-len(files) // files_per_job) if files_per_job else sample.ngroups
         # all events of the files; sample.nevents, if set, caps each group job (tests only)
-        return [(f"g{i:02d}", g, sample.nevents) for i, g in enumerate(inputs.groups(files, sample.ngroups))]
+        return [(f"g{i:02d}", g, sample.nevents) for i, g in enumerate(inputs.groups(files, ngroups))]
     return [(f"f{i:03d}", [f], sample.nevents) for i, f in enumerate(files)]
 
 
@@ -75,14 +77,15 @@ def _nopt(n: Optional[int]) -> str:
     return f" -n {n}" if n is not None else ""
 
 
-def trig_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: str) -> List[Job]:
+def trig_jobs(study: Study, config: Union[Config, str], sample: Sample, wd: str,
+              files_per_job: Optional[int] = None) -> List[Job]:
     """Trigger-only jobs (AprHelixTruthAna -> ana.root): one per input file (signal / cosmic,
     first sample.nevents events), one per group (background, all events)."""
     config = _cfg(study, config)
     _check_redigi(config)
     fcl = fclgen.trig_fcl(study, config, sample, wd, "trig")
     out = []
-    for name, files, nev in _split(sample, wd):
+    for name, files, nev in _split(sample, wd, files_per_job):
         cmd = _script(wd, [f"{MU2E} -c job.fcl -S inputs.txt{_nopt(nev)}"])
         out.append(Job("trig", config.name, sample.name, name, jobdir(wd, "trig", config.name, sample.name, name),
                        cmd, {"job.fcl": fcl}, files, musework=config.musework_path()))
@@ -148,7 +151,8 @@ def applicable_kinds(sample: Sample) -> List[str]:
 
 
 def build_jobs(study: Study, configs: Sequence[Union[Config, str]], kinds: Sequence[str], wd: str,
-               samples: Optional[Sequence[str]] = None, keep_art: bool = False) -> List[Job]:
+               samples: Optional[Sequence[str]] = None, keep_art: bool = False,
+               files_per_job: Optional[int] = None) -> List[Job]:
     jobs: List[Job] = []
     if samples:   # names or Sample objects
         samples = [getattr(s, "name", s) for s in samples]
@@ -161,7 +165,7 @@ def build_jobs(study: Study, configs: Sequence[Union[Config, str]], kinds: Seque
                 if kind not in applicable_kinds(s):
                     continue
                 if kind == "trig":
-                    jobs += trig_jobs(study, c, s, wd)
+                    jobs += trig_jobs(study, c, s, wd, files_per_job)
                 elif kind == "offline":
                     jobs += offline_jobs(study, c, s, wd, keep_art)
                 elif kind == "stage":
@@ -199,7 +203,8 @@ def run(study: Study, configs: Sequence[Union[Config, str]], kinds: Sequence[str
                           command=command, record=False)
 
     check("run " + ",".join(kinds))
-    jobs = build_jobs(study, configs, kinds, wd, samples, keep_art)
+    jobs = build_jobs(study, configs, kinds, wd, samples, keep_art,
+                      files_per_job=getattr(runner, "bkg_files_per_job", None))
     if job_filter is not None:
         jobs = [j for j in jobs if job_filter(j)]
     for j in jobs:

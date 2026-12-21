@@ -15,6 +15,9 @@ params of a submit (all in one flat dict):
                bkg_groups  only the first N background groups (default: all)
                cores       max cores of the point's runner (default 8; the node-aware runner also
                            counts the user's other mu2e processes, hard limit 20)
+               backend     local (default, else $TCT_BACKEND) | grid: the trig jobs run on the grid through
+                           the prodtools MCP servers ($TCT_PRODTOOLS; nothing declared in SAM), timing
+                           stays on this node. Not part of the point's identity: same params, same point.
   knobs        every other key: the template's parameters (all of them, no extras)
 The handle is the submitted name (the contract requires it); the same name with the same params is
 the same point, other params under an existing name are refused. files and inputs must be empty.
@@ -47,7 +50,8 @@ from trkcondtuning.study import REPO, load_study  # noqa: E402
 
 VERSION = "1"
 STUDY_KEYS = ("tct_study", "tct_workdir")
-FIXED_KEYS = ("template", "sample_set", "kinds", "bkg_groups", "cores")
+FIXED_KEYS = ("template", "sample_set", "kinds", "bkg_groups", "cores", "backend")
+BACKENDS = ("local", "grid")
 RESERVED = STUDY_KEYS + FIXED_KEYS
 METRICS = ("eff_or", "eff_or_rel_err", "eff_or_err", "eff_or_baseline", "rate_or_hz", "rate_or_rel_err",
            "rate_or_err_hz", "rate_or_baseline_hz", "rate_cost_hz", "utility", "utility_rel_err", "utility_err",
@@ -77,6 +81,14 @@ def state_root() -> str:
     return d
 
 
+def backend_of(value: Any = None) -> str:
+    """local | grid: the param, else $TCT_BACKEND, else local."""
+    backend = str(value or os.environ.get("TCT_BACKEND") or "local")
+    if backend not in BACKENDS:
+        raise ValueError(f"tct-kit: backend must be one of {BACKENDS}, got {backend!r}")
+    return backend
+
+
 def split_params(params: Dict[str, Any]):
     """(study ref, workdir or None, template, sample_set, kinds, bkg_groups, cores, knob values)."""
     p = dict(params)
@@ -91,6 +103,7 @@ def split_params(params: Dict[str, Any]):
     kinds = p.pop("kinds", "trig") or "trig"
     bkg = p.pop("bkg_groups", None)
     cores = p.pop("cores", DEFAULT_CORES)
+    backend_of(p.pop("backend", None))   # validated here, used by submit
     for k, v in (("bkg_groups", bkg), ("cores", cores)):
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 1):
             raise ValueError(f"tct-kit: {k} must be a positive integer, got {v!r}")
@@ -143,7 +156,9 @@ class KitStore:
             with open(tmp, "w") as f:
                 json.dump(rec, f, sort_keys=True)
             os.replace(tmp, path)
-        ep.submit(study, study_ref, wd, req["template"], values, kinds, sample_set, bkg, cores)   # idempotent
+        backend = backend_of(params.get("backend"))
+        extra = ["--backend", backend] if backend != "local" else []
+        ep.submit(study, study_ref, wd, req["template"], values, kinds, sample_set, bkg, cores, extra)   # idempotent
         return {"handle": name}
 
     def status(self, handle: str) -> Dict:

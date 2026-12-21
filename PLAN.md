@@ -64,7 +64,9 @@ detector condition (e.g. an official realistic-conditions setup) with repeatable
 5. **Statistics**: 4000 CeM / 4000 CeP triggerable events (±0.8%), min_gain 0.5% is close to the
    error; paired McNemar z protects the gain sign but not the size. 2 cosmic files.
 6. **Redigi validity**: only conditions that lower the hit efficiency (Condition.redigi_ok).
-7. **Local runner only** (<= 20 cores on the interactive node); no batch (MC-1 / grid) backend.
+7. **Grid backend written, not yet run on the grid** (`--backend grid`, `gridrunner.py`; `docs/tct_kit.md`): it needs
+   the prodtools changes P1/P2 and the user-approved smoke test (plan section 7.6-7.9). Default is still the local
+   runner (<= 20 cores on the interactive node); no MC-1 backend; `timing` always runs locally.
 8. **Timing** is one 16k-event job per configuration on a shared node: noise between runs is
    not measured; treat differences below ~10% as noise.
 9. Stage diagnostics cover the objective paths only; calo paths are not in the study.
